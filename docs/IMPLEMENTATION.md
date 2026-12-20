@@ -1,6 +1,6 @@
 # 实现说明
 
-对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.3.1**（v0.3.0 功能 + 真实验收记录），更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
+对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.3.3**，更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 1. 边界与取舍
 
@@ -42,7 +42,7 @@
 
 | 文件 | 责任 |
 |---|---|
-| `index.js` | DSH Host 入口：读配置/路由/当前模型，构造 mock+官方 QQ 适配器与 WorkflowService，注册 8 工具、**以 `{global:true,prepend:true}` 注册最外层 agent/pre-step 入口守卫**，启动回环确认台，记录 `plugin_ready`（含 `qqGroupIngress:'deterministic-empty-turn'`） |
+| `index.js` | DSH Host 入口：读配置/路由/当前模型，构造 mock+官方 QQ 适配器与 WorkflowService，注册 9 工具、**动态将 agent/pre-step 入口守卫 prepend 到最外层**（初始 + 每次 `agent/inbox/inserted`/`agent/status:running` 重新置顶），启动回环确认台，记录 `plugin_ready` |
 | `src/notice-gate.mjs` | **v0.2.0 新增**：确定性通知候选分类、官方群消息信封解析、`agent/pre-step` 处理器。无模型依赖；只在命中白名单源群、可解析、通过闸门时调用 `service.prepare` |
 | `src/workflow.mjs` | 业务状态机：prepare/**prepareCounselorDirect**/revise（含定向任务精确修订）/cancel/rotateReviewToken/网页与私聊确认/取消/重试认领/逐目标发送/最终状态/中断恢复/listLedger；不直接发 HTTP |
 | `src/dsh-tools.mjs` | 九个模型可见工具；`notify_prepare_direct` 与私聊确认/取消均校验实际 Agent 来源为授权导员 c2c；定向工具只创建 pending+私聊卡，不直接发送 |
@@ -95,6 +95,8 @@
 `handle(payload,next)` 对群始终 `return {kind:'enter',messages:[]}`，不调用 next（默认 next 会附加运行时上下文并进入模型）。安装版 DSH agent loop 在该状态首步直接 completed，unopened claims 结算；官方 QQ 插件只对 assistant/message 发送文本，且 completed 不是 error 不触发 turnFailureNotice。这是“不回复”的实现依据。把 `return {kind:'reject'}` 当静默是错的：官方插件会把 blocked 翻成群失败提示；本项目不用 reject。
 
 **v0.2.1 必修条件——守卫必须是 waterfall 最外层**：安装版 Cordis `waterfall` 从最先注册的 hook 到最内层依次包装；`ctx.on(..., {prepend:true})` 把监听器放到 hooks 队首。DSH 内建的 ptc/time-context/skill/action 等 pre-step 监听器会包裹内层 `next()` 并追加上下文。如果本守卫在内层只返回空 enter，外层监听器仍可把运行时上下文、技能提醒、工具更新等追加成非空 `messages`，于是 DSH 启动一个**没有原始群消息、只有系统提醒**的步骤，模型基于旧会话历史自由发挥，官方 QQ 插件再把文本发回群。v0.2.0 真实事故正是如此：会话恢复后的首个群回合被注入上下文而泄漏，第二次同群回合无注入则正常空回合。因此 v0.2.1 用 `{global:true,prepend:true}` 注册；守卫不调用 next 即终止整条链，内层所有注入监听器和默认 next 都不会运行。`tests/plugin.test.mjs` 断言 `global` 与 `prepend` 均为 true。以后若增加新的最外层 pre-step 逻辑，必须重新验证空 decision 不被改写，并做真实冷恢复首回合复测。
+
+**v0.3.3 动态置顶——注册一次 prepend 仍不够**：time-context、tool-todo、action-cards 等多个 DSH 内建监听器也使用 `prepend:true`；插件重载/HMR 的加载顺序会变化，后者 unshift 后会重新跑到本守卫前面。v0.3.3 实测曾再次出现空 decision 被追加 time-context/runtime-context 后调用模型的泄漏。`index.js` 现在保存唯一的守卫 disposer；每次收到全局 `agent/inbox/inserted`（输入已落 inbox、早于 wakeDriver/pre-step）和 `agent/status` 变为 `running`（wakeDriver 已启动、早于异步 pre-step 分发）时，先调用旧 disposer，再 `ctx.on('agent/pre-step', ingress.handle,{global:true,prepend:true})` 重新置顶。不修改其他插件的监听器，只保证分发前本项目 handler 在队首；hooks 队列本身是同步的，因此无竞态窗口。`tests/plugin.test.mjs` 以受控 fake ctx 验证初始注册、inserted 后旧注册失效且只剩一个有效守卫、idle 不重排、running 再替换且仍 prepend。该修复已重载，仍需新真实群消息验证。
 
 ### 4.4 直接 prepare 与幂等
 

@@ -127,6 +127,7 @@ test('DSH 插件注册九个工具且私聊确认/定向工具拒绝非私聊来
   const disposers = [];
   const infoLogs = [];
   const preStepHandlers = [];
+  const eventHandlers = new Map();
   const ctx = {
     get(key) {
       if (key === 'tools') return { register(def) { registered.push(def); return () => {}; } };
@@ -135,8 +136,11 @@ test('DSH 插件注册九个工具且私聊确认/定向工具拒绝非私聊来
       return undefined;
     },
     on(event, handler, options) {
-      if (event === 'agent/pre-step') preStepHandlers.push({ handler, options });
-      return () => {};
+      const registration = { handler, options, disposed: false };
+      if (event === 'agent/pre-step') preStepHandlers.push(registration);
+      if (!eventHandlers.has(event)) eventHandlers.set(event, []);
+      eventHandlers.get(event).push(registration);
+      return () => { registration.disposed = true; };
     },
     effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); },
     logger: { info: (m) => infoLogs.push(m), warn: (m) => infoLogs.push(m) },
@@ -147,6 +151,24 @@ test('DSH 插件注册九个工具且私聊确认/定向工具拒绝非私聊来
     assert.equal(preStepHandlers[0].options?.global, true);
     assert.equal(preStepHandlers[0].options?.prepend, true, '守卫必须 prepend 到最外层，防止其他 pre-step 监听器给空消息追加上下文后仍触发模型');
     assert.equal(typeof preStepHandlers[0].handler, 'function');
+    assert.equal(eventHandlers.get('agent/inbox/inserted')?.length, 1);
+    assert.equal(eventHandlers.get('agent/status')?.length, 1);
+    assert.equal(eventHandlers.get('agent/inbox/inserted')[0].options?.global, true);
+    assert.equal(eventHandlers.get('agent/status')[0].options?.global, true);
+    // 其他内建插件也用 prepend；重载后仅注册一次仍可能排到我们前面。每次新输入/开始 running 应重新置顶。
+    eventHandlers.get('agent/inbox/inserted')[0].handler({ agent: { id: 'fake-agent' }, message: { id: 'fake-message' } });
+    assert.equal(preStepHandlers.filter((r) => !r.disposed).length, 1, '重排后只能保留一个有效的 pre-step 守卫');
+    assert.equal(preStepHandlers[0].disposed, true);
+    const rearmed = preStepHandlers.filter((r) => !r.disposed)[0];
+    assert.equal(rearmed.options?.global, true);
+    assert.equal(rearmed.options?.prepend, true);
+    assert.equal(rearmed.handler, preStepHandlers[0].handler);
+    eventHandlers.get('agent/status')[0].handler({ agent: { id: 'fake-agent' }, status: 'idle' });
+    assert.equal(preStepHandlers.filter((r) => !r.disposed).length, 1, 'idle 状态无需重排');
+    eventHandlers.get('agent/status')[0].handler({ agent: { id: 'fake-agent' }, status: 'running' });
+    assert.equal(preStepHandlers.filter((r) => !r.disposed).length, 1);
+    assert.equal(rearmed.disposed, true, 'running 前再次置顶，替换旧的有效注册');
+    assert.equal(preStepHandlers.filter((r) => !r.disposed)[0].options?.prepend, true);
     assert.deepEqual(registered.map((t) => t.name).sort(), [...NOTIFY_TOOL_NAMES].sort());
     for (const def of registered) {
       assert.ok(NOTIFY_TOOL_NAMES.includes(def.name));

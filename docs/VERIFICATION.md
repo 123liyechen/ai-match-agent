@@ -1,6 +1,6 @@
 # 验证记录
 
-日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，第 7 节是 v0.2.0 自动测试，第 8 节是 v0.2.1 真实事故与修复，第 9 节是 v0.2.1 复测通过及 v0.3.0 自动测试，**最新 v0.3.0 导员定向正常路径真实验收通过见第 10 节**。
+日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节 v0.1.0 真实 QQ 基线，第 7–8 节 v0.2.0/v0.2.1 群入口守卫，第 9–10 节 v0.3.0 导员定向与真实验收，**最新 v0.3.2 多目标实发成功、v0.3.3 再次处理 prepend 顺序泄漏见第 11 节**。
 
 ## 1. 自动化测试
 
@@ -171,3 +171,25 @@ node scripts/eval-routing.mjs
 - 实际事件：UTC 11:16:18.319 新任务创建；`prepared_direct`（taskKind 快照 `counselor-direct`、model `counselor-direct`、simulated false、targets 1）→ 11:16:19 `approval_prompt_sent`（机器人向授权私聊发真实定向确认卡）。Agent 第一次收到用户单独发确认码时没有替用户确认，而是要求明确说“确认发送 六位码”；随后用户本人发送“确认发送 六位码”，c2c Agent 调 `notify_private_confirm` → 11:16:44 `confirmed`（actor 导员、approval source `qq-private-chat`）→ `send_attempt_started` → 11:16:45 `send_succeeded` → `dispatch_finished`。无群内群发回复。
 - 只读 SQLite 核对新任务：`taskKind=counselor-direct`、`model.kind=counselor-direct`、`status=sent`、目标唯一为真实配置的“下级群1（各班班长群）”（adapter qq，maxChars 600），delivery `copyOrigin=counselor-original`，`text` 与导员给出的正文逐字相同（仅规范换行），没有“来源：”来源行，43/600 字；批准记录 `approved/actor=导员/source=qq-private-chat`；send_log 有真实 msg_id、operator=导员、status=sent。当前 tasks：qq sent=**5**（原4 + 本次定向1）、qq cancelled=1、mock pending=2；`send_log` 5 条 sent。
 - **结论**：导员本人私聊→c2c Agent→定向确认卡→本人明确确认→真实目标群发送的正常路径已真实验收通过。仍未真实验收：定向取消零发送、定向修订新卡/旧版本失效、多目标原文群发与隔离、超长拒绝、真实失败恢复；这些有自动测试但不可称现场通过。真实入站 QQ 原始 msg_id 幂等、20–30 条实时模型/安全评测、真实平台失败分支仍未完成。本版仅更新验收记录/文档与版本号，没有运行时逻辑改动。
+
+## 11. v0.3.2 三目标真实验收成功；v0.3.3 修复 HMR 后其他 prepend 监听器再次越过守卫（2026-12-20）
+
+### 11.1 真实三目标通知发送成功
+
+- 用户授权把新建“下级群2”“下级群3”加入官方白名单（通过 DSH 设置页配对码与 QQ 窗口 computer use；官方弹窗显示2项新增，最终 `groupAllow` 4项）。本机 ignored 路由增加两个 `qq` target，并把临时规则扩展到三个目标；公开仓库仍只含 mock 模板。
+- 用户随后在“上级群1”发送新的虚构“期末诚信教育主题班会”通知。`workflow.jsonl`：UTC 14:15:53 `extract_started` → 14:16:02 `prepared`（新真实任务） → 14:16:04 `approval_prompt_sent` → 14:16:37 `confirmed` → 14:16:39/40/41 三次 `send_succeeded` → `dispatch_finished status=sent`。SQLite 当前 qq tasks `sent`=6（此前5条 + 本次1条三目标任务）、qq `cancelled`=1、mock pending=2；`send_log`=8条 `sent`（此前5 + 本次3），全部真实 adapter=qq，均带本机 msg_id。多目标真实发送已成功，三个目标各有一条回执；只读快照核对：该任务恰好3个目标（下级群1/2/3），三份正文是不同的模型文案（228/263/188字，copyOrigin=model，均含来源行），每目标各有1条 sent 回执、operator=导员、带本机 msg_id。
+
+### 11.2 再次泄漏：来源群出现旧任务状态总结
+
+- 用户在“上级群1”观察到机器人又发消息：“状态更新：您之前确认的寒假安全教育主题班会通知已发送成功。任务：[旧真实任务编号]……”等旧任务状态总结。该消息不是工作流卡片/新通知文案，也没有新增来源群发送记录（workflow `send_log` 仅目标群投递）。
+- 读取来源群 DSH 会话 `.zstd`：turn5（UTC14:15:53 起）原始新通知入 inbox 并认领后，守卫正常 `service.prepare` 生成新任务并发私聊确认卡；但 14:16:04 仍出现 `step/start`，进入步骤的 user-role 只有 `time-context`、`runtime-context`（以及 developer tool-addition `notify_prepare_direct`），**没有原始群消息**。模型 14:16:05 调 `notify_status` 按旧任务编号查询已发送任务，14:16:07 生成上述状态总结，官方 QQ 插件作为群回复发出。工作流新任务本身没串到旧任务，实际新增发送是上述正确的三个目标。
+
+### 11.3 根因与 v0.3.3 修复
+
+- v0.2.1 修复（`{global:true,prepend:true}`）曾在当次运行通过真实复测，但只解决**注册当时**的顺序。安装版 DSH `dsh-time-context`、`dsh-tool-todo`、`dsh-action-cards` 等内建监听器也以 `{prepend:true}` 注册 `agent/pre-step`，会在重载/HMR 时比本项目更晚 unshift 到队首。21:33 配置变更后的重载使本守卫被压回内层；外层包裹 `next()` 后把空 enter 追加上下文成非空步骤，循环再次调用模型。这说明一次性“当前最外层”假设不够稳，必须保证每次分发前仍是最外层。
+- v0.3.3 `index.js`：保存唯一守卫 disposer；每次全局 `agent/inbox/inserted`（新输入落 inbox，早于 wakeDriver）及 `agent/status: running`（wakeDriver 启动后、pre-step 前）时释放旧注册，再以 `{global:true,prepend:true}` 重新注册同一 handler 到队首。不修改其他插件；不依赖一次加载顺序。`tests/plugin.test.mjs` 增加重排断言（初始1个有效守卫/inserted 旧失效仍1个 prepend/idle 不重排/running 再替换），全量 **60项通过**。
+- 项目插件已重载：UTC14:22:06.565 `plugin_disposed` → `.757 review_server_started/plugin_ready`，health `ok:true,simulated:false,mode:"mock+qq"`。**修复后尚无新真实群回合验证，需用户再发一条消息确认群里静默，不能仅凭测试/重载声称现场已通过。**
+
+### 11.4 关于“取消上级群机器人的发言权限”
+
+- 方向正确：来源群只需要接收，不需要发送，平台层若可设置只读/禁言机器人是最强的纵深防御之一。但它**不能当作本次根因的唯一修复**：泄漏是由群消息触发的被动回复，不是主动群推；若 QQ 侧的开关仅限制“允许机器人主动发言”，可能不影响被动回复。应保留应用层 v0.3.3 修复并复测；平台权限能否在保留接收全部消息的同时禁止所有 bot 回复须以 QQ 实际选项与真实验证为准，未验证前不宣称仅靠权限即可解决。

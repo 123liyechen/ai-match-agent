@@ -90,9 +90,18 @@ export async function apply(ctx, config = {}) {
     if (typeof ctx.on !== 'function') throw new Error('counselor-workflow: DSH ctx.on 不可用，无法注册 QQ 群确定性入口守卫');
     // 在白名单源群里，普通群消息不再交给群聊 Agent/LLM：先由确定性入口决定是否进入工作流；
     // 所有 QQ 群回合都返回空 enter，不产生可被官方插件发回群里的话术。
-    // 必须 prepend 成为最外层：其他内建 pre-step 监听器会往输入为空的首步追加上下文/技能提醒；
-    // 若它们在守卫外层，空 enter 会被改成非空消息，DSH 仍会运行模型（v0.2.0 真实事故）。
-    ctx.on('agent/pre-step', ingress.handle, { global: true, prepend: true });
+    // 必须 prepend 成为最外层：其他内建 pre-step 监听器（time-context/tool-todo/action-cards 等）
+    // 也使用 prepend，插件重载后仅注册一次仍可能被排到它们内层，从而把空消息追加成非空步骤。
+    // 因此在每次实际有输入进入 Agent inbox、以及 Agent 即将 running 时，把同一个守卫重新移到队首。
+    // 这只调整本项目自己的钩子顺序，不删除或覆盖其他插件；真正执行时仍由最外层空 enter 直接结束。
+    let disposeInboundGuard = null;
+    const armInboundGuard = () => {
+      if (typeof disposeInboundGuard === 'function') disposeInboundGuard();
+      disposeInboundGuard = ctx.on('agent/pre-step', ingress.handle, { global: true, prepend: true });
+    };
+    armInboundGuard();
+    ctx.on('agent/inbox/inserted', () => { armInboundGuard(); }, { global: true });
+    ctx.on('agent/status', (payload) => { if (payload?.status === 'running') armInboundGuard(); }, { global: true });
     registerNotifyTools(ctx, { service, runtime });
   } catch (error) {
     service.close();
