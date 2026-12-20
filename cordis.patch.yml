@@ -1,0 +1,4 @@
+- insert:
+    - id: counselor-notification-workflow
+      name: '@counselor/notification-workflow'
+      config: {}

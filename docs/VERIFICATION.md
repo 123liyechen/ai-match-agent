@@ -1,0 +1,101 @@
+# 验证记录
+
+日期：2026-12-19（本机 Windows，时区 Asia/Shanghai）。范围是模拟通知、虚构群和模拟发送；未使用真实学生资料。
+
+## 1. 自动化测试
+
+在 `D:\dsh\counselor-workflow` 实际执行：
+
+```powershell
+node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
+```
+
+结果：**29 项，通过 29，失败 0**（最终代码与测试全部重跑；PowerShell 默认输出代码页曾造成终端乱码，设置 `[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)` 后中文正常）。测试在单进程运行以适应当前受限环境；测试临时目录在 `data/` 创建，成功结束清理。
+
+| 测试文件 | 项数 | 覆盖 |
+|---|---:|---|
+| `tests/core.test.mjs` | 17 | 完整模拟准备与零发送；非通知忽略；来源幂等；确认后发送与重复确认；并发双击；取消；目标/文案修订与旧版本失效；模型补新增群文案；超长拒绝；部分失败仅重试失败项；全未知；权限预检；进程中断恢复；模糊截止；台账视图；路由配置编辑生效；20 条评测 |
+| `tests/plugin.test.mjs` | 5 | DSH LLM 公开 `stream` 调用的抽取/文案；坏 JSON/重复文案重试；模型终止错误归一；真实插件入口六个工具/无确认发送工具/假 LLM 全链路；非 mock 配置拒绝 |
+| `tests/review-server.test.mjs` | 7 | 实际回环 HTTP 的卡片显示与安全头；未保存修改拒绝并保留输入；保存→v2→旧链接 404→旧版本 409→新版本确认模拟发送；取消后只读；空群/空文案校验；手动新增干扰群并发送；部分失败提示与只重试；存储型 XSS 转义 |
+
+关键断言摘要：
+
+- 准备后 `pending_confirmation`、模拟适配器尝试 0 次、`send_log` 0 行；确认前不能发送。
+- 正确确认后仅三个建议群（2025级本科生群、2025级研究生群、本科生班长群）各一条模拟回执，干扰群 2024 级未收到；`send_log` 含 `msg_id`、`sent_at`、`operator`、目标群、批准版本。
+- 同一确认重放/两次并发确认：适配器总尝试仍 3 次，不重复成功；唯一索引兜底。
+- 编辑后旧令牌 404、新令牌提交旧 revision 409、仅修订后的目标群/文案被发送。
+- 部分失败：成功率/失败率组合下只有 `RATE_LIMITED` 的群从 attempt 1 变为 attempt 2 success；成功群仍只 1 次尝试；`NETWORK_UNCERTAIN` 群永远保持 attempt 1 unknown；再点重试被明确拒绝。
+- 进程中断：把 `sending` 人工置入 SQLite 后启动恢复变成 `unknown/PROCESS_INTERRUPTED`，未尝试群可显式恢复，unknown 群不重发。
+- 权限标志 false 时目标群在调用适配器前被拦截，记录 `PROACTIVE_NOT_ALLOWED`；其他群仍发送，最终部分成功并明确提示。
+- 超本地长度限制的文案在修订阶段 `COPY_TOO_LONG` 拒绝，版本不变、零发送。
+- 页面无 `<script>`；注入的 `<img onerror>`、`<iframe>`、`<svg onload>`、脚本/属性在 HTML 中均转义；CSP/安全头存在。
+
+`scripts/demo.mjs` 也实际运行成功：可重复的模拟端到端流程打印 v1→v2、两个审批动作（edited/approved）、三个 `mock-msg-*`、干扰群 0 条、SQLite 计数 tasks=1/revisions=2/approvals=2/send_log=3/sent=3；结果保存在 `data/demo/`（可随时重跑重建）。该演示的 `model.kind` 为 `replay`、`simulated=true`，输出不是实时模型结果。
+
+## 2. 确定性路由评测
+
+```powershell
+node scripts/eval-routing.mjs
+```
+
+结果：**20/20 = 100.0%** 精确目标群集合匹配（含 1 条“全体教职工”无自动目标群负例、多个跨年级/班长组合）。原始样例在 `config/routing-cases.json`，均为人工虚构。
+
+**口径限制**：样例的抽取字段（涉及对象、动作）是预先给定的，只评本地 `routes.json` 规则；不是对实时模型在 20 条真实通知上的抽取/路由端到端准确率。不把它外推到真实通知。
+
+## 3. DSH 安装与实时模型冒烟
+
+### 3.1 安装与加载
+
+- 运行中版本由 Host Inspect `Runtime.getVersion` 返回 `0.3.0-rc.4`；已核对安装 manifest。
+- 安装前 `desktop` profile 依赖和插件列表无 `@tencent-connect/dsh-qqbot`；环境变量无 QQ 凭据。没有进行真实 QQ 群操作。
+- `plugin_manager.install_bundle(target="D:\dsh\counselor-workflow")` 返回 `application:"applied"`、`enabled:true`、`bundle:"@counselor/notification-workflow"`、`version:"0.1.0"`、`warnings:[]`。
+- 加载后本会话立即出现六个新工具：`notify_prepare`、`notify_status`、`notify_revise`、`notify_cancel`、`notify_review_link`、`notify_routes`；没有确认/发送/重试工具。实际调用 `notify_routes` 返回了可编辑文件路径、4 个目标群 + 1 个源群和 5 条规则。
+- 插件内嵌确认台 `GET http://127.0.0.1:43110/health` 返回 `{"ok":true,"service":"counselor-notification-review","simulated":true,"mode":"mock"}`。
+
+### 3.2 真实模型链路（不是回放）
+
+通过新注册的 `notify_prepare` 实际传入 `samples/notice-refresh.txt` 原文（虚构通知），`source_group_id=mock:source-upper-office`、`source_msg_id=live-smoke-20261219-001`。工具在 DSH Runner 中执行，插件使用当前 `agentDefaultModel` 选择 `deepseek-account/deepseek-flash`，通过 `ctx.llm.stream` 完成实时抽取与三群文案生成，最终返回待确认任务 `task_c47deee67c904da0`：
+
+- 模型元数据：`kind="dsh-llm"`、`provider="deepseek-account"`、`model="deepseek-flash"`、`promptVersion="notify-prompts-v1"`。
+- 抽出标题《关于开展2027年寒假“返家乡”社会实践项目申报的通知》；发文单位“学生工作部（处） 校团委”；主要截止 `2026-12-28T17:00:00+08:00`；涉及对象 2025级全日制本科生、2025级全日制研究生、各班班长；4 条动作。
+- 模型正确保留了重要不确定性：注明还有班长 12 月 24 日 12:00 汇总节点、1 月 5 日只是立项公布、原文未给具体邮箱、联系人是模拟信息（共 4 条）——没有把立项公布时间错当主截止，没有编造邮箱地址。
+- 本地规则映射出且仅映射出 `g-2025-undergrad`、`g-2025-grad`、`g-cadres` 三个模拟目标群；`g-2024-undergrad` 干扰群未被选中。
+- 三个实际生成的最终文案（含统一来源行）分别 **310/700、240/380、345/520** 字，内容和篇幅明显不同：本科生版亲切完整；研究生版简洁条目；班长版以转发/汇总/提醒三项任务为主。逐条人工审阅未见凭空的邮箱地址/联系方式；仍可能含“以学院通知为准”之类保守表达，正式对外应由导员核对。
+- `notify_status(task_id)` 实际调用返回“待导员确认（尚未发送）｜v1｜模拟发送”，三个群均“尚未尝试发送”。
+- 只读检查 SQLite：该任务 `pending_confirmation`、`approved_at=NULL`、`send_log` 0 行、只有 `prepared` 系统事件；未替导员确认或调用模拟发送。
+- 实时任务本地卡片 GET 返回 HTTP 200，页面含“DSH 实时模型”和“模拟发送 · 不连接真实 QQ”。该任务保留在插件数据 `data/workflow.sqlite`，供用户在 DSH 运行期间打开卡片体验；最终交付说明给出本地链接。
+
+**限制**：这是 1 条虚构通知的实时冒烟成功，不代表 20+ 条真实/脱敏通知的统计准确率、延迟或成本；模型调用由 DSH 账号完成，未测裸 API key 直连、未验证额度/计费。
+
+## 4. 界面真实渲染检查
+
+受限环境下先尝试过命令行 headless 浏览器，资源授权后用真实 Chrome 引擎渲染本机页面并人工查看 PNG：
+
+- `docs/screenshots/review-pending.png`：离线演示待确认卡片，含原文与抽取、截止高亮、不确定信息、三条规则依据、三个已选群文案编辑区、未选干扰群手动入口、三个动作按钮。
+- `docs/screenshots/review-sent.png`：同一个离线演示任务在修订 v2 由模拟导员确认并 mock 发送后的只读结果，含三群模拟 msg_id/时间/操作人/批准版本、锁定文案折叠区、操作时间线。
+
+这两张截图是 **replay 模拟演示** 的界面，不是实时模型任务截图，更不是真实 QQ 回执。实时模型任务的卡片只用 HTTP GET 检查了内容/标识，未另截图片。自动化测试中的确认/重试 HTTP 动作运行在随机端口的同实现测试服务上；对插件内嵌的实时待确认任务只做了 GET，未代用户确认。
+
+## 5. 未验证清单（不要误读为已完成）
+
+- 真实 QQ 机器人安装、凭据绑定、认证；源群全量 `GROUP_MESSAGE_CREATE` 非 @ 接收；目标群主动发言权限；真实跨群发送；其他群未误收；真实 msg_id/时间戳。
+- 任何真实 QQ 发送适配器、真实平台错误码/频控/字节长度/幂等语义；本机只有 mock。
+- 官方 `@tencent-connect/dsh-qqbot` 在本项目的实际集成、QQ 私聊审批按钮；本轮只用其公开仓库作资料参考。
+- 20 条实时模型端到端抽取准确率、真实通知鲁棒性/幻觉率、模型延迟成本；只有 1 条实时冒烟和 20 条预给定路由评测。
+- 图片/附件/语音/转发/超长输入、周报、催办、回执、多导员登录/权限；均不在第一版。
+- 跨真实网络/断电的精确一次投递；设计上已知不可保证，采用 unknown 不重发。mock 的进程中断恢复与并发是已测的。
+- DSH 插件管理页中该行的标题/图标原位渲染：安装返回 applied、bundle 的 locale/icon 资源存在，但本轮未对插件管理页面做实际截图核对；实际渲染核对的是本地确认卡片。
+
+## 6. 0.1.0 实现更新：真实 QQ 与私聊确认（2026-12-20）
+
+以上第 1–5 节保留了初版 mock 阶段的历史记录；本节为最终入库版本的验证补充，冲突处以本节及根目录 [CHANGELOG.md](../CHANGELOG.md) 为准。
+
+- 官方 `@tencent-connect/dsh-qqbot@0.5.6` 已扫码绑定并在线；关闭 `requireMention` 后实际验证了“上级群1”的非 @ 消息和“下级群1（各班班长群）”的测试消息进入独立 DSH QQ 会话。官方 `model-prefs.json` 映射反查得到真实来源/目标的 `group_openid`，保存在被忽略的本地路由文件中。
+- 真实模型 `deepseek-account/deepseek-flash` 实时处理模拟通知并生成 `下级群1（各班班长群）` 文案；真实 `QqBotAdapter` 调用官方 SDK REST 发送，官方 `send_log` 记录 3 条真实 `sent` 回执（真实 QQ msg_id 只在本机 SQLite 中，不提交到公开仓库）。
+- 网页确认一次后，机器人已能主动向官方插件白名单里的导员 c2c OpenID 发送纯文本确认卡（msgId 记录在 `events/approval_prompt_sent`，只存 OpenID 哈希）。导员 QQ 私聊回复 6 位纯数字 `确认发送 …` 后，同一状态机真实发送并记录 `approvals.source='qq-private-chat'`；两次私聊确认均 `sent`，其中最后一次为 6 位数字确认码 `709443`。未确认前 `send_log=0`。
+- 从主桌面会话调用 `notify_private_confirm` 已被实际拒绝（`PRIVATE_APPROVAL_DENIED`），验证授权来源隔离；群聊/无 Agent 身份的单测同样拒绝。
+- `node --test --test-isolation=none --test-reporter=dot tests/*.test.mjs`：42 项通过。新增覆盖：官方 SDK 主动群文本与私聊文本；错误分类（429/401/403/400 过长/5xx/网络未知/缺 msg_id/非结构化异常）；不启第二个 WebSocket；凭据重绑重建；mock+QQ 混合路由不误标模拟；数字确认码格式/稳定性、错误码、取消、自然语言单任务确认与多任务必须带码；无本地文件时真实路由测试自动跳过。
+- `node scripts/eval-routing.mjs` 仍为 20/20（只评确定性路由，输入抽取字段预先给定，不是实时模型准确率）。
+- 公开仓库脱敏检查：`config/routes.json`、`config/routes.mock.json` 只含虚构 `mock:`；真实 OpenID 只在被 `.gitignore` 排除的 `config/routes.local.json` 与本机运行数据。测试中的来源/目标/导员标识均为明显虚构值。
+
+仍未验证/未完成：官方群访问范围尚未从“所有人”收紧到两个临时群的严格白名单；非通知在 QQ 群内真正的静默过滤仍依赖 Agent 行为，需要确定性的接入层过滤；真实多目标群、真实频控/断线/超长错误、私聊修改文案后重新确认的实时链路尚未实测；实时模型大规模准确率与周报工作流未实现。**真实发送仍未达到生产可交付状态，只在用户授权的两个临时群验证。**

@@ -1,0 +1,44 @@
+{
+  "name": "@counselor/notification-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "辅导员工作流智能体：带人工确认、幂等发送与 SQLite 台账的通知分发工作流",
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./engine": "./src/workflow.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "src",
+    "config",
+    "docs",
+    "README.md",
+    "VERSIONING.md",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.0.0",
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs",
+    "review": "node scripts/review-server.mjs",
+    "demo": "node scripts/demo.mjs",
+    "eval:routing": "node scripts/eval-routing.mjs"
+  }
+}

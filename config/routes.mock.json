@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "operatorDefault": "导员",
+  "groups": [
+    {
+      "id": "src-upper-office",
+      "name": "上级学工通知群（模拟源群）",
+      "kind": "source",
+      "channelId": "mock:group:upper-office",
+      "adapter": "mock",
+      "proactiveAllowed": false
+    },
+    {
+      "id": "g-2025-undergrad",
+      "name": "2025级本科生群（模拟）",
+      "kind": "target",
+      "channelId": "mock:group:2025-undergrad",
+      "adapter": "mock",
+      "proactiveAllowed": true,
+      "maxChars": 700,
+      "style": "面向2025级本科生。称呼用“各位同学”，语气亲切、信息完整；先讲清活动和申报对象，再分条说明要做什么、交什么、什么时候截止；突出团队人数和提交邮箱。"
+    },
+    {
+      "id": "g-2025-grad",
+      "name": "2025级研究生群（模拟）",
+      "kind": "target",
+      "channelId": "mock:group:2025-grad",
+      "adapter": "mock",
+      "proactiveAllowed": true,
+      "maxChars": 380,
+      "style": "面向2025级研究生。称呼用“各位研究生同学”，表达简洁、条目化；只保留最关键的时间、提交方式和团队要求，不写寒暄和重复内容。"
+    },
+    {
+      "id": "g-cadres",
+      "name": "本科生班长群（模拟）",
+      "kind": "target",
+      "channelId": "mock:group:student-cadres",
+      "adapter": "mock",
+      "proactiveAllowed": true,
+      "maxChars": 520,
+      "style": "面向本科生各班班长。称呼用“各位班长”，用任务布置口吻；重点写清班长需要完成的转发、报名意向汇总和向辅导员报送的截止时间，不要把面向学生的申报细节写太长。"
+    },
+    {
+      "id": "g-2024-undergrad",
+      "name": "2024级本科生群（模拟·干扰群）",
+      "kind": "target",
+      "channelId": "mock:group:2024-undergrad",
+      "adapter": "mock",
+      "proactiveAllowed": true,
+      "maxChars": 600,
+      "style": "面向2024级本科生。称呼用“各位同学”，语气亲切，说明申报对象、截止时间和提交方式。"
+    }
+  ],
+  "rules": [
+    {
+      "id": "r-2025-undergrad",
+      "name": "2025级本科生受众",
+      "enabled": true,
+      "matchAny": [
+        "2025级本科生",
+        "2025级全日制本科生",
+        "2025级本科"
+      ],
+      "targets": [
+        "g-2025-undergrad"
+      ],
+      "reason": "通知的涉及对象或正文命中“2025级本科生”，应发给2025级本科生群。"
+    },
+    {
+      "id": "r-2025-grad",
+      "name": "2025级研究生受众",
+      "enabled": true,
+      "matchAny": [
+        "2025级研究生",
+        "2025级全日制研究生",
+        "2025级硕士",
+        "2025级博士"
+      ],
+      "targets": [
+        "g-2025-grad"
+      ],
+      "reason": "通知的涉及对象或正文命中“2025级研究生”，应发给2025级研究生群。"
+    },
+    {
+      "id": "r-class-monitors",
+      "name": "班长汇总与转发任务",
+      "enabled": true,
+      "matchAny": [
+        "各班班长",
+        "班长负责",
+        "班长群",
+        "学生干部"
+      ],
+      "targets": [
+        "g-cadres"
+      ],
+      "reason": "通知明确要求班长转发或汇总，应同步发给本科生班长群。"
+    },
+    {
+      "id": "r-2024-undergrad",
+      "name": "2024级本科生受众",
+      "enabled": true,
+      "matchAny": [
+        "2024级本科生",
+        "2024级全日制本科生",
+        "2024级本科"
+      ],
+      "targets": [
+        "g-2024-undergrad"
+      ],
+      "reason": "通知的涉及对象或正文命中“2024级本科生”，应发给2024级本科生群。"
+    },
+    {
+      "id": "r-all-undergrad",
+      "name": "全体本科生",
+      "enabled": true,
+      "matchAny": [
+        "全体本科生",
+        "全体本科学生",
+        "所有本科生"
+      ],
+      "targets": [
+        "g-2024-undergrad",
+        "g-2025-undergrad"
+      ],
+      "reason": "通知面向全体本科生，应同时发给两个本科生年级群。"
+    }
+  ]
+}

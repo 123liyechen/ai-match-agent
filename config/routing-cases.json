@@ -1,0 +1,125 @@
+{
+  "notice": "20 条虚构路由评测样例，只评估确定性路由规则，不代表真实通知上的模型抽取准确率。",
+  "cases": [
+    {
+      "id": "R01-refresh-sample",
+      "text": "寒假“返家乡”社会实践申报通知：面向2025级全日制本科生、2025级全日制研究生；各班班长负责转发并汇总。",
+      "extraction": { "audiences": ["2025级全日制本科生", "2025级全日制研究生", "各班班长"], "actions": ["各组队申报", "各班班长负责转发并汇总报名意向"] },
+      "expected": ["g-2025-undergrad", "g-2025-grad", "g-cadres"]
+    },
+    {
+      "id": "R02-scholarship-2024",
+      "text": "国家奖学金评审材料报送通知：面向2024级全日制本科生，请按要求提交申请表。",
+      "extraction": { "audiences": ["2024级全日制本科生"], "actions": ["提交申请表"] },
+      "expected": ["g-2024-undergrad"]
+    },
+    {
+      "id": "R03-lecture-grad",
+      "text": "学术讲座通知：2025级研究生参加，请提前报名。",
+      "extraction": { "audiences": ["2025级研究生"], "actions": ["提前报名并参加讲座"] },
+      "expected": ["g-2025-grad"]
+    },
+    {
+      "id": "R04-fitness-all-undergrad",
+      "text": "体质健康测试通知：全体本科生按时参加测试。",
+      "extraction": { "audiences": ["全体本科生"], "actions": ["按时参加体质健康测试"] },
+      "expected": ["g-2024-undergrad", "g-2025-undergrad"]
+    },
+    {
+      "id": "R05-league-training",
+      "text": "团学骨干培训：全体本科生中的学生干部参加培训。",
+      "extraction": { "audiences": ["全体本科生", "学生干部"], "actions": ["参加培训"] },
+      "expected": ["g-2024-undergrad", "g-2025-undergrad", "g-cadres"]
+    },
+    {
+      "id": "R06-internship-2024-monitors",
+      "text": "实习保险登记：2024级本科生填写信息，各班班长负责转发。",
+      "extraction": { "audiences": ["2024级本科生", "各班班长"], "actions": ["填写信息", "各班班长负责转发"] },
+      "expected": ["g-2024-undergrad", "g-cadres"]
+    },
+    {
+      "id": "R07-lab-safety-masters",
+      "text": "实验室安全考试通知：2025级硕士研究生参加考试。",
+      "extraction": { "audiences": ["2025级硕士研究生"], "actions": ["参加实验室安全考试"] },
+      "expected": ["g-2025-grad"]
+    },
+    {
+      "id": "R08-thesis-phd",
+      "text": "学位论文中期检查通知：2025级博士研究生准备材料。",
+      "extraction": { "audiences": ["2025级博士研究生"], "actions": ["准备中期检查材料"] },
+      "expected": ["g-2025-grad"]
+    },
+    {
+      "id": "R09-mental-health-grad-monitors",
+      "text": "心理健康普测：2025级全日制研究生参加，各班班长协助提醒。",
+      "extraction": { "audiences": ["2025级全日制研究生", "各班班长"], "actions": ["参加普测", "各班班长协助提醒"] },
+      "expected": ["g-2025-grad", "g-cadres"]
+    },
+    {
+      "id": "R10-career-all-undergrad",
+      "text": "职业生涯规划周活动：欢迎所有本科生参加。",
+      "extraction": { "audiences": ["所有本科生"], "actions": ["报名参加活动"] },
+      "expected": ["g-2024-undergrad", "g-2025-undergrad"]
+    },
+    {
+      "id": "R11-library-2024-undergrad",
+      "text": "图书馆迎新讲解：2024级本科同学参加。",
+      "extraction": { "audiences": ["2024级本科"], "actions": ["参加图书馆讲解"] },
+      "expected": ["g-2024-undergrad"]
+    },
+    {
+      "id": "R12-volunteer-undergrad-cadres",
+      "text": "志愿服务项目招募：2025级本科同学可报名，学生干部带头参加。",
+      "extraction": { "audiences": ["2025级本科", "学生干部"], "actions": ["报名参加志愿服务"] },
+      "expected": ["g-2025-undergrad", "g-cadres"]
+    },
+    {
+      "id": "R13-cadre-forum",
+      "text": "学生干部论坛通知：校院两级学生干部参加，请提交发言提纲。",
+      "extraction": { "audiences": ["校院两级学生干部"], "actions": ["参加论坛并提交发言提纲"] },
+      "expected": ["g-cadres"]
+    },
+    {
+      "id": "R14-2025-undergrad-only",
+      "text": "新生学业导航讲座：2025级全日制本科生参加。",
+      "extraction": { "audiences": ["2025级全日制本科生"], "actions": ["参加学业导航讲座"] },
+      "expected": ["g-2025-undergrad"]
+    },
+    {
+      "id": "R15-class-monitor-meeting",
+      "text": "班长工作例会：请各班班长到会，并提前收集同学意见。",
+      "extraction": { "audiences": ["各班班长"], "actions": ["参加班长工作例会并收集意见"] },
+      "expected": ["g-cadres"]
+    },
+    {
+      "id": "R16-faculty-only",
+      "text": "教职工理论学习安排：全体教职工参加，不面向学生。",
+      "extraction": { "audiences": ["全体教职工"], "actions": ["参加教职工理论学习"] },
+      "expected": []
+    },
+    {
+      "id": "R17-joint-2024-grad",
+      "text": "朋辈分享会：2024级本科生、2025级研究生参加。",
+      "extraction": { "audiences": ["2024级本科生", "2025级研究生"], "actions": ["参加朋辈分享会"] },
+      "expected": ["g-2024-undergrad", "g-2025-grad"]
+    },
+    {
+      "id": "R18-comprehensive-mix",
+      "text": "综合素养提升计划：全体本科生和2025级研究生参加，学生干部参加专项培训。",
+      "extraction": { "audiences": ["全体本科生", "2025级研究生", "学生干部"], "actions": ["参加综合素养提升计划"] },
+      "expected": ["g-2024-undergrad", "g-2025-undergrad", "g-2025-grad", "g-cadres"]
+    },
+    {
+      "id": "R19-lab-recruit-undergrad",
+      "text": "开放实验室招募：2025级本科生报名参加创新项目。",
+      "extraction": { "audiences": ["2025级本科生"], "actions": ["报名参加开放实验室项目"] },
+      "expected": ["g-2025-undergrad"]
+    },
+    {
+      "id": "R20-class-fee-reminder",
+      "text": "班费使用情况公示：请各班班长负责在班群公示并收集意见。",
+      "extraction": { "audiences": ["各班班长"], "actions": ["班长负责在班群公示并收集意见"] },
+      "expected": ["g-cadres"]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Counselor notice dispatch",
+    "description": "Turns a supervisor-group notice into a reviewed dispatch: model extraction, editable local routing, group-specific drafts, counselor confirmation on a local card, idempotent mock delivery, and a SQLite ledger. The current build uses a mock adapter only and does not send to real QQ."
+  }
+}

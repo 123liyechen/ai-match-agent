@@ -1,0 +1,8 @@
+data/
+logs/
+.refs/
+*.log
+.env
+.env.*
+!.env.example
+config/routes.local.json

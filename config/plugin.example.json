@@ -1,0 +1,17 @@
+{
+  "_说明": "这是 DSH 插件配置示例，不是自动加载的文件。不要写入任何 AppSecret、API Key 或令牌。",
+  "dataDir": "D:/dsh/counselor-workflow/data",
+  "routesFile": "D:/dsh/counselor-workflow/config/routes.json",
+  "operator": "导员",
+  "adapter": "mock",
+  "reviewPort": 43110,
+  "startReviewServer": true,
+  "debug": false,
+  "model": {
+    "provider": "deepseek-account",
+    "model": "deepseek-flash",
+    "timeoutMs": 180000,
+    "maxAttempts": 2,
+    "maxTokens": 6000
+  }
+}
