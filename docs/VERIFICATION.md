@@ -1,6 +1,6 @@
 # 验证记录
 
-日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，第 7 节是 v0.2.0 的实现/自动测试，**最新 v0.2.1 的真实事故复盘、修复与复测边界见第 8 节**。
+日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，第 7 节是 v0.2.0 自动测试，第 8 节是 v0.2.1 真实事故与修复，**最新 v0.2.1 真实复测通过、v0.3.0 导员定向群发的自动测试与待实测边界见第 9 节**。
 
 ## 1. 自动化测试
 
@@ -149,3 +149,18 @@ node scripts/eval-routing.mjs
 - 请 v0.2.1 重载后的首条群消息复测冷恢复路径：在目标群或来源群先发一句闲聊，预期群内完全没有任何新 assistant 气泡；对应群 DSH 会话新一轮不应出现 `step/start`/`request/header`/`assistant/message`，仅 `turn/start` →（可选 inbox 认领）→ `turn/end completed`；`workflow.jsonl` 有对应 `qq_group_ignored`，tasks/send_log 不增。首次复测尤其重要，因为事故只在重载后首回合注入时出现。
 - 再发新的虚构正式通知（或 `#通知 ...`）应只生成新 pending 并私聊导员，群内同样无回复；只有用户本人在私聊明确回复新确认码才会真实发送，桌面 Agent 不代确认。若复测仍泄漏，立即停止宣称静默完成，保留会话/工作流日志继续排查新增的 prepend 外层监听器；不要通过放宽官方访问范围或改成 `reject` 绕过。
 - 真实入站 QQ 原始 msg_id 幂等、多目标隔离、真实失败分支、私聊修订/取消/重复确认、20–30 条实时模型质量评测仍是后续待办。
+
+## 9. v0.2.1 真实复测通过；v0.3.0 导员本人私聊定向群发（2026-12-20）
+
+### 9.1 v0.2.1 最外层守卫真实群复测：通过
+
+- 用户在 v0.2.1 重载后继续在授权临时群实测并反馈“成功了”。只读核对：19:00:19（UTC 11:00:19）项目插件重载后，两个 QQ 群会话的新回合均只有 `agent/inbox/spliced` → `turn/start` → 认领/收回 splice → `turn/end completed`，**没有 `step/start`、注入 context、`assistant/message`**；工作流日志 19:05:16 对非源群记录 `qq_group_ignored not_allowed_source`。
+- 19:05:25（UTC 11:05:25）来源群新模拟通知被 `service.prepare` 正常受理：`extract_started` → `prepared`（真实模型/真实 qq，新任务真实 pending）→ `qq_group_notice_accepted reason=formal_title` → 11:05:32 `approval_prompt_sent`。用户本人随后在私聊确认，11:05:46 `confirmed` → `send_attempt_started` → 11:05:47 `send_succeeded` → `dispatch_finished`。没有群回复气泡。
+- 只读 SQLite 核对：当前 tasks 为 qq `sent` **4**、qq `cancelled` 1（用户此前取消的 v0.2.0 验收任务）、mock pending 2；`send_log` 为 qq `sent` **4**。本次是此前 3 次真实成功后的第 4 次，有真实回执并存于本机。**结论：最外层 prepend 修复经过真实冷恢复首回合复测，静默与正常通知确认真实发送均成功。**
+
+### 9.2 v0.3.0 导员本人私聊定向群发：已实现，60 项自动测试通过，尚未真实发送验收
+
+- 新需求：导员本人私聊给机器人“要发的原文 + 明确目标群”，由机器人发到指定群；不是上级群通知，不应被当成上级通知抽取/改写/规则路由。
+- 实现：第九个工具 `notify_prepare_direct({message_text,target_groups})` 仅授权导员 c2c 可执行；`WorkflowService.prepareCounselorDirect` 使用当前路由 target 白名单，按群全名/简称/括号别名/id 确定性解析，未知/歧义/来源群/未授权主动发言拒绝；正文只规范换行/trim 后逐字锁定，不调用工作流抽取/文案模型、不追加来源行，超群 `maxChars` 直接拒绝不让模型压缩；真实 pending 只私聊回“导员定向群发待本人确认”卡（完整原文/目标群/字数/确认取消口令），不直接发送。导员本人确认码后沿用 `confirmFromPrivateChat`/幂等/发送日志；私聊取消零发送；修订定向任务不调用模型并精确锁定新原文，旧版本失效。
+- 自动验证：`node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs` 实际 **60 项通过，0 失败**（原 52 + `tests/direct.test.mjs` 8；`plugin.test.mjs` 更新为九工具并断言新工具非授权 c2c 拒绝）。覆盖原文逐字/无来源行/无模型调用、别名解析与拒绝、超长/空正文/缺适配器、卡片/确认前零发送/确认后逐字发到唯一指定 fake adapter/重复确认不重发、取消/修订只发新版/新增群沿用原文、工具授权与模拟路由/私聊卡失败零发送。测试用虚构适配器/OpenID/群标识。
+- **未验证**：尚未在真实 QQ 私聊以 v0.3.0 发一条“发到各班班长群：……”触发 c2c Agent 调新工具，未做真实定向群发；不能把上述自动测试说成现场验收。下一步按 README/HANDOFF 的私聊指令复测：确认卡正文逐字与导员原文一致+确认前目标群无消息+导员本人确认后仅指定目标群收到并记回执；真实多条 pending 要带码、修订/取消后旧卡失效也需复测。此前 v0.2.1 的真实成功仅覆盖上级通知→确认→发送，不覆盖导员定向。真实入站 msg_id 幂等、20–30 条实时模型评测及真实多目标/失败分支仍待做。

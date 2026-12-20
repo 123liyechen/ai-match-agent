@@ -169,3 +169,65 @@ export function validateTargetIds(groupIds, routes) {
     return group.id;
   });
 }
+
+/** 归一化导员在私聊里写的群名/简称：全半角、大小写、空白和常见标点差异不算不同。 */
+export function normalizeGroupReference(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[\s\u3000]+/gu, '')
+    .replace(/[【】\[\]（）()「」『』<>《》·,，。.!！?？、:：;；_\-—/\\|]+/gu, '');
+}
+
+function targetAliases(group) {
+  const rawName = String(group.name ?? '');
+  const aliases = new Set([normalizeGroupReference(group.id), normalizeGroupReference(rawName)]);
+  for (const match of rawName.matchAll(/[（(]([^（）()]{2,50})[）)]/gu)) {
+    const inner = normalizeGroupReference(match[1]);
+    if (inner) aliases.add(inner);
+  }
+  const withoutParenthetical = normalizeGroupReference(rawName.replace(/[（(][^（）()]*[）)]/gu, ''));
+  if (withoutParenthetical) aliases.add(withoutParenthetical);
+  aliases.delete('');
+  return [...aliases];
+}
+
+/**
+ * 把导员私聊指定的群名称/简称/id 解析成当前路由中的目标群。
+ * 只返回 kind=target 的已配置群；id/全名/括号内别名精确匹配优先，其次唯一子串匹配。
+ * 任何未知、歧义、非目标或同一输入匹配多群都拒绝，不靠模型猜 channelId。
+ */
+export function resolveTargetGroupRefs(refs, routes) {
+  if (!Array.isArray(refs) || refs.length === 0) throw new WorkflowError('INVALID_TARGETS', 'target_groups 必须是非空数组，明确写出要发到哪个已配置目标群');
+  if (refs.length > 20) throw new WorkflowError('INVALID_TARGETS', 'target_groups 一次最多 20 个目标群');
+  const targets = targetGroups(routes);
+  const byId = new Map(targets.map((group) => [group.id, group]));
+  const chosen = [];
+  for (const [index, rawRef] of refs.entries()) {
+    if (typeof rawRef !== 'string' || !rawRef.trim()) throw new WorkflowError('INVALID_TARGETS', `target_groups[${index}] 必须是非空群名或 id`);
+    if (rawRef.length > 200) throw new WorkflowError('INVALID_TARGETS', `target_groups[${index}] 过长`);
+    const q = normalizeGroupReference(rawRef);
+    if (!q) throw new WorkflowError('INVALID_TARGETS', `target_groups[${index}] 没有可识别的群名`);
+    const exact = targets.filter((group) => targetAliases(group).includes(q));
+    let matches = exact;
+    const looksLikeSource = routes.groups.some((group) => group.kind === 'source' && targetAliases(group).includes(q));
+    const names = targets.map((group) => `${group.name}（${group.id}）`).join('；') || '无';
+    if (matches.length === 0 && looksLikeSource) {
+      throw new WorkflowError('TARGET_NOT_FOUND', `「${rawRef}」是来源群，只能读取通知，不能作为定向发送目标。可用目标群：${names}`);
+    }
+    if (matches.length === 0) {
+      matches = targets.filter((group) => {
+        if (group.adapter === 'mock' && !/^mock:/i.test(String(group.channelId))) return false;
+        return targetAliases(group).some((alias) => alias.length >= 3 && q.length >= 3 && (alias.includes(q) || q.includes(alias)));
+      });
+    }
+    if (matches.length === 0) {
+      throw new WorkflowError('TARGET_NOT_FOUND', `未找到目标群「${rawRef}」。可用目标群：${names}`);
+    }
+    if (matches.length > 1) throw new WorkflowError('TARGET_AMBIGUOUS', `目标群「${rawRef}」匹配到多个群（${matches.map((group) => group.name).join('、')}），请使用更完整的名称或 id。`);
+    const group = matches[0];
+    if (group.adapter !== 'qq' && group.adapter !== 'mock') throw new WorkflowError('TARGET_ADAPTER_UNSUPPORTED', `目标群「${group.name}」的适配器 ${group.adapter} 不受支持。`);
+    if (group.proactiveAllowed !== true) throw new WorkflowError('PROACTIVE_NOT_ALLOWED', `目标群「${group.name}」没有在本地路由中开启主动发言授权，不能定向发送。`);
+    const deduped = byId.get(group.id);
+    if (!chosen.some((item) => item.id === deduped.id)) chosen.push(deduped);
+  }
+  return chosen;
+}

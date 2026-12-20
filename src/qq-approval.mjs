@@ -21,6 +21,29 @@ export function approvalCodeForTask(taskId) {
 export function formatPrivateApproval(task) {
   const code = approvalCodeForTask(task.id);
   const ex = task.extraction;
+  if (task.taskKind === 'counselor-direct') {
+    const lines = [
+      '【辅导员工作流 · 导员定向群发待本人确认】',
+      `确认码：${code}`,
+      '',
+      '发送来源：导员本人的授权 QQ 私聊',
+      '发送方式：原文逐字发送；不经过模型抽取、改写，不追加来源行。',
+      '',
+    ];
+    for (const d of task.deliveries) {
+      lines.push(`【目标群】${d.name}（${d.adapter === 'mock' ? '模拟发送' : '真实 QQ 发送'}）`);
+      lines.push(`正文字数：${d.chars}/${d.maxChars}`);
+      lines.push('', '【将原样发送的正文】', d.text, '');
+    }
+    lines.push(
+      '—————',
+      '请由导员本人核对目标群与正文后，在本私聊中回复：',
+      `确认发送 ${code}`,
+      `取消发送 ${code}`,
+      '确认前不会向任何目标群发送。回复其他内容不会触发发送；如需修改目标群或正文，可直接私聊说明，系统会生成新确认卡并让旧版本失效。',
+    );
+    return lines.join('\n');
+  }
   const lines = [
     '【辅导员工作流 · 待导员确认】',
     `确认码：${code}`,

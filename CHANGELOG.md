@@ -2,6 +2,27 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## v0.3.0 — 2026-12-20
+
+向后兼容新增：**导员本人私聊定向群发**。导员在授权 QQ 私聊给出要发的原文并明确目标群，由工作流创建原文锁定、经导员本人确认后发送的定向任务。
+
+### 新增
+
+- 第九个工具 `notify_prepare_direct({ message_text, target_groups })`：只允许官方会话映射为授权导员的 c2c 调用；消息在工作流层不经通知抽取/改写、不追加来源行，不是上级通知规则路由。
+- `WorkflowService.prepareCounselorDirect`：`taskKind='counselor-direct'`、`model.kind='counselor-direct'`、`copyOrigin='counselor-original'`，保留逐目标快照、确认码、私聊确认/取消、重试/unknown 不重发等同一状态机。目标群仅接受当前路由 `kind=target`、已启用主动发言且有适配器的群；超长直接拒绝，不自动压缩。
+- `resolveTargetGroupRefs`：按完整名称/常用简称/括号别名/id 解析明确指定的群；未知、歧义、来源群冒充目标群、未授权主动发言均 fail-closed。
+- 定向专用私聊确认卡：展示目标群、真实/模拟、字数与完整原文；确认前零发送，确认后才把锁定原文逐字发到指定群。
+- 定向 pending 可通过既有 `notify_revise` 修改：正文精确修订/新增目标群沿用导员原文，不调用模型、不追加来源行；修订使旧版本/批准失效，需要重新确认。取消后零发送。
+- `tests/direct.test.mjs` 8 项新增测试；全量 **60 项通过**。README/IMPLEMENTATION/VERIFICATION 已同步本功能与真实待测边界。
+
+### 已同步确认真实复测
+
+- v0.2.1 最外层守卫经用户在授权临时群复测通过：重载后目标群闲聊、来源群新通知均无群回复；来源群新通知只私聊确认，用户本人确认后真实发送成功，台账现在 qq sent=4、qq cancelled=1、mock pending=2，真实 `send_log` 4 条 sent。
+
+### 尚未实测
+
+- v0.3.0 导员定向的真实私聊指令→c2c Agent 调新工具→确认卡→本人确认→真实目标群发送尚未现场验收；当前证据为自动测试和插件重载。真实模型是否正确放入 `message_text/target_groups`、确认卡是否逐字一致须由用户实测；不要以单测替代。真实多目标、失败分支、真实入站 msg_id 幂等与实时模型质量评测仍在后续清单。
+
 ## v0.2.1 — 2026-12-20
 
 ### 修复

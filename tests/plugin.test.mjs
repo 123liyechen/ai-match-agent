@@ -116,7 +116,7 @@ test('DSH LLM 适配器：模型终止错误转成明确 WorkflowError，不伪�
   await assert.rejects(() => model.extract('通知'), (error) => error instanceof WorkflowError && error.code === 'MODEL_CALL_FAILED' && error.message.includes('ACCOUNT_SIGN_IN_REQUIRED'));
 });
 
-test('DSH 插件注册八个工具且私聊确认工具拒绝非私聊来源；真实模型适配路径用假 LLM 验证', async () => {
+test('DSH 插件注册九个工具且私聊确认/定向工具拒绝非私聊来源；真实模型适配路径用假 LLM 验证', async () => {
   assert.equal(inject.includes('tools'), true);
   assert.equal(inject.includes('llm'), true);
   assert.equal(pluginName, 'counselor-notification-workflow');
@@ -157,6 +157,7 @@ test('DSH 插件注册八个工具且私聊确认工具拒绝非私聊来源；�
     // 新增的私聊确认工具带严格来源限制：无 QQ 私聊会话身份（桌面/群聊/子代理）一律拒绝。
     await assert.rejects(() => byName.notify_private_confirm.execute({}), /只能在已授权导员的 QQ 私聊会话中执行/);
     await assert.rejects(() => byName.notify_private_cancel.execute({}), /只能在已授权导员的 QQ 私聊会话中执行/);
+    await assert.rejects(() => byName.notify_prepare_direct.execute({ message_text: '这条不能从桌面直接建定向任务。', target_groups: ['g-cadres'] }), /只能在已授权导员的 QQ 私聊会话中执行/);
     const prepared = await byName.notify_prepare.execute({
       raw_text: readText(NOTICE_FILE), source_group_id: 'mock:plugin-src', source_msg_id: 'plugin-msg-1', source_group_name: '上级群（模拟）',
     });

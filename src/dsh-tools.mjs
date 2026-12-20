@@ -3,7 +3,7 @@ import { resolveQqGroupOrigin, resolveQqSessionOrigin } from './qq-origin.mjs';
 import { approvalCodeForTask } from './qq-approval.mjs';
 
 export const NOTIFY_TOOL_NAMES = [
-  'notify_prepare', 'notify_status', 'notify_revise', 'notify_cancel', 'notify_review_link', 'notify_routes',
+  'notify_prepare', 'notify_prepare_direct', 'notify_status', 'notify_revise', 'notify_cancel', 'notify_review_link', 'notify_routes',
   'notify_private_confirm', 'notify_private_cancel',
 ];
 
@@ -38,6 +38,7 @@ function taskBrief(task) {
     approvedBy: task.approvedBy,
     approvedAt: task.approvedAt,
     simulated: task.simulated,
+    taskKind: task.taskKind ?? 'notice',
   };
 }
 
@@ -76,7 +77,8 @@ function taskDetail(task) {
 }
 
 function requireAuthorizedCounselorPrivateChat(exec, runtime) {
-  const origin = resolveQqSessionOrigin({ agentId: exec?.agent?.id });
+  const resolver = typeof runtime?.resolveQqSessionOrigin === 'function' ? runtime.resolveQqSessionOrigin : resolveQqSessionOrigin;
+  const origin = resolver({ agentId: exec?.agent?.id });
   const allowed = runtime?.getCounselorOpenId?.();
   if (!origin || origin.scope !== 'c2c' || !allowed || origin.channelId !== allowed) {
     throw new WorkflowError('PRIVATE_APPROVAL_DENIED', '真实发送的确认/取消只能在已授权导员的 QQ 私聊会话中执行；当前不是该私聊，未对任务做任何更改。');
@@ -90,8 +92,10 @@ function statusSummary(task) {
     sent: '全部发送成功', partially_sent: '部分发送', send_failed: '发送失败', delivery_unknown: '送达结果未知',
   }[task.status] ?? task.status;
   const mode = task.simulated ? '模拟发送' : task.adapterKind === 'qq' ? '真实 QQ 群发送' : task.adapterKind === 'mixed' ? '混合渠道（含真实 QQ）' : `适配器 ${task.adapterKind}`;
-  const lines = [`任务 ${task.id}｜${label}｜修订 v${task.revision}｜${mode}`, `《${task.extraction.title}》`,
-    `截止：${task.extraction.deadline_at ?? '未解析出确定时间'}（原文：${task.extraction.deadline_text || '未写明'}）`];
+  const lines = task.taskKind === 'counselor-direct'
+    ? [`任务 ${task.id}｜导员本人定向原文发送｜${label}｜修订 v${task.revision}｜${mode}`, `目标群：${task.deliveries.map((d) => d.name).join('、')}`, '正文为导员原文，不经过模型抽取或改写，不追加来源行。']
+    : [`任务 ${task.id}｜${label}｜修订 v${task.revision}｜${mode}`, `《${task.extraction.title}》`,
+        `截止：${task.extraction.deadline_at ?? '未解析出确定时间'}（原文：${task.extraction.deadline_text || '未写明'}）`];
   for (const d of task.deliveries) {
     const a = d.latest;
     if (a?.status === 'sent') lines.push(`- ${d.name}：已发送，msg_id=${a.msgId}，时间=${a.sentAt}，操作人=${a.operator}${task.simulated ? '【模拟】' : ''}`);
@@ -132,7 +136,7 @@ export function registerNotifyTools(ctx, { service, runtime }) {
         '把一条上级群通知原文送入“辅导员通知分发”工作流：用当前 DSH 模型判断是否为通知并结构化抽取标题/发文单位/发布时间/截止时间/涉及对象/动作/目标群建议/不确定项，',
         '再按本地可编辑规则映射目标群、为每个群生成不同文案，写入 SQLite 并生成导员本地确认卡片。',
         '本工具永远不会发送消息；只有导员本人打开返回的 reviewUrl 并点击确认后才会经适配器发送。不要声称“已发送”，除非 notify_status 返回 sent。',
-        '非通知会安静忽略且不落库。若用户只是询问规则/台账，不要调用本工具。',
+        '非通知会安静忽略且不落库。若用户只是询问规则/台账，不要调用本工具。仅用于上级群/转发的正式通知；导员本人自拟消息并指定群名定向发送请用 notify_prepare_direct。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -206,6 +210,64 @@ export function registerNotifyTools(ctx, { service, runtime }) {
       },
     }),
     make({
+      name: 'notify_prepare_direct',
+      description: [
+        '仅在已授权导员的 QQ 私聊会话中可用：导员本人要求把自己的话/通知发到指定 QQ 目标群时，制作“导员原文定向群发”确认任务。',
+        '当导员说“把下面这条发到××群：……”或“给××群发个通知：……”时调用。message_text 必须只包含要发到群里的完整原文，逐字保留导员给出的正文，不要改写、不要增删、不要加来源行，也不要把“发到××群”这句指令或你的解释放进正文。',
+        'target_groups 必须是导员明确指定的一个或多个已配置目标群名称/简称/id；不确定就先用 notify_routes 查清或向导员询问，不得猜测、不得把上级来源群当目标群。',
+        '本工具不直接发送：只创建 pending 定向任务并由机器人私聊导员发送确认卡；只有导员本人在私聊回复“确认发送 确认码”后才会真实发送。它不是上级通知的抽取/改写工具；上级/转发的正式通知用 notify_prepare。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          message_text: { type: 'string', description: '导员要求原样发到群里的完整正文；不含对机器人的发送指令、目标群说明或助手解释。' },
+          target_groups: {
+            type: 'array', minItems: 1, maxItems: 20, items: { type: 'string' },
+            description: '导员明确指定的目标群名称、常用简称或本地路由 id；由代码精确解析，不接受“随便找个群”之类的猜测。',
+          },
+        },
+        required: ['message_text', 'target_groups'],
+        additionalProperties: false,
+      },
+      async execute(args, exec) {
+        requireAuthorizedCounselorPrivateChat(exec, runtime);
+        const result = service.prepareCounselorDirect({
+          content: args.message_text, targetGroupRefs: args.target_groups, actor: service.operator,
+        });
+        const targetNames = result.deliveries.map((d) => `${d.name}（${d.chars}/${d.maxChars}字）`).join('、');
+        if (!result.simulated) {
+          const approvalCode = approvalCodeForTask(result.taskId);
+          let privatePrompt = null;
+          let promptError = null;
+          try {
+            if (typeof runtime?.notifyCounselor !== 'function') throw new WorkflowError('PRIVATE_PROMPT_UNAVAILABLE', '导员私聊确认通知通道尚未就绪');
+            privatePrompt = await runtime.notifyCounselor(result.taskId);
+          } catch (error) { promptError = error?.message ?? String(error); }
+          const { reviewUrl: _localOnlyReviewUrl, ...safeResult } = result;
+          const failText = promptError
+            ? `私聊确认消息发送失败：${promptError}。任务仍是待确认，尚未向任何目标群发送；请勿在未确认的情况下声称已发送。`
+            : '已在本私聊通过机器人发出确认卡。请等待导员本人回复确认码；不要代替导员确认，也不要在未确认前声称已发送。';
+          return {
+            ...safeResult, approvalCode,
+            privatePrompt: privatePrompt ? { sent: true, msgId: privatePrompt.msgId } : { sent: false, error: promptError },
+            summary: [
+              `已创建导员本人定向发送待确认任务 ${result.taskId}（修订 v${result.revision}），确认码 ${approvalCode}。`,
+              `目标群：${targetNames}。正文按导员原文逐字锁定，工作流未再调用模型抽取/改写，未追加来源行。`,
+              failText,
+            ].join('\n'),
+          };
+        }
+        return {
+          ...result,
+          summary: [
+            `已创建导员定向发送模拟任务 ${result.taskId}（修订 v${result.revision}，${result.model.kind}）。`,
+            `目标群：${targetNames}。正文为导员原文，当前只模拟发送，不连接真实 QQ。`,
+            '真实发送路径不会把模拟任务发出；请在真实路由下使用。',
+          ].join('\n'),
+        };
+      },
+    }),
+    make({
       name: 'notify_status',
       description: '查询通知分发任务与台账状态。传 task_id 返回该任务的抽取字段（回答“截止时间是什么”）、每个目标群的路由依据（回答“为什么发这个群”）、各群当前文案与逐群发送回执/错误（模拟 msg_id）。不传 task_id 返回最近任务摘要。只读，不发送。',
       parameters: {
@@ -236,7 +298,8 @@ export function registerNotifyTools(ctx, { service, runtime }) {
       name: 'notify_revise',
       description: [
         '根据导员在对话中的要求，修改一个“待确认”任务的目标群或分群文案：可传新的 target_group_ids 和/或 copies 完整文案映射。',
-        '若新增了目标群但未在 copies 提供其文案，会用模型为该群生成。修改只生成新修订、轮换确认链接并让旧确认失效；仍需导员在卡片重新确认，绝不发送。',
+        '普通上级通知任务：若新增目标群但未在 copies 提供文案，会用模型为该群生成，系统会追加来源行。导员本人定向群发任务（taskKind=counselor-direct）：copies 是新的完整原文，系统逐字保留、不改写/不追来源行，新增目标群未给 copies 时沿用导员原文，不调用模型。',
+        '修改只生成新修订、轮换确认链接/令牌并让旧确认失效；真实任务会重新私聊导员确认卡，仍需本人重新确认，绝不发送。',
         '已经确认、正在发送、已完成或已取消的任务不可修改。调用后把新 reviewUrl 告诉导员。',
       ].join(''),
       parameters: {
@@ -244,7 +307,7 @@ export function registerNotifyTools(ctx, { service, runtime }) {
         properties: {
           task_id: { type: 'string', description: '待确认任务 id。' },
           target_group_ids: { type: 'array', items: { type: 'string' }, description: '修订后的完整目标群 id 列表（替换而不是追加）；省略则保持当前目标群。' },
-          copies: { type: 'object', additionalProperties: { type: 'string' }, description: '可选：目标群 id → 完整新文案。仅可包含本次选中的群；系统会确保末尾保留来源行。' },
+          copies: { type: 'object', additionalProperties: { type: 'string' }, description: '可选：目标群 id → 完整新文案/原文。仅可包含本次选中的群；普通通知系统追加来源行，导员定向任务则逐字保留（不追加来源行）。' },
         },
         required: ['task_id'],
         additionalProperties: false,

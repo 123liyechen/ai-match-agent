@@ -60,6 +60,7 @@ function modelLabel(model) {
   if (!model) return '未知模型';
   if (model.kind === 'replay') return '离线回放模型（非实时大模型输出）';
   if (model.kind === 'dsh-llm') return `DSH 实时模型 · ${model.provider}/${model.model}`;
+  if (model.kind === 'counselor-direct') return '导员本人原文（工作流不改写、不追加来源行）';
   return `${model.kind ?? '自定义'} · ${model.provider ?? ''}/${model.model ?? ''}`;
 }
 
@@ -147,7 +148,7 @@ function renderEditableGroups(task, values) {
     const text = values ? (values.copies[c.groupId] ?? '') : (d?.text ?? '');
     const chars = countChars(text);
     const basis = d?.basis ?? (c.reasons.length ? c.reasons : []);
-    const origin = d?.copyOrigin === 'model' ? '模型生成' : d?.copyOrigin === 'manual' ? '人工改写' : '';
+    const origin = d?.copyOrigin === 'model' ? '模型生成' : d?.copyOrigin === 'manual' ? '人工改写' : d?.copyOrigin === 'counselor-original' ? '导员原文' : '';
     const inputId = `pick_${index}`;
     return `
     <article class="group-card ${checked ? 'picked' : 'unpicked'}" data-group="${escapeHtml(c.groupId)}">
@@ -169,7 +170,7 @@ function renderEditableGroups(task, values) {
       <label class="sr-only" for="copy_${index}">${escapeHtml(c.name)} 的发送文案</label>
       <textarea id="copy_${index}" class="copy-input" name="copy_${escapeHtml(c.groupId)}" rows="10" spellcheck="false" placeholder="${checked ? '' : '勾选此群后，请在这里填写该群的独立文案；未勾选的群不会发送。'}">${escapeHtml(text)}</textarea>
       <div class="copy-foot">
-        <span>${text ? `当前已填写 <strong>${chars}</strong> / ${c.maxChars} 字（含自动保留的来源行）` : '尚未填写文案'}</span>
+        <span>${text ? `当前已填写 <strong>${chars}</strong> / ${c.maxChars} 字（${task.taskKind === 'counselor-direct' ? '导员定向原文，不追加来源行' : '含自动保留的来源行'}）` : '尚未填写文案'}</span>
         <span class="style-hint" title="${escapeHtml(c.styleHint || '')}">群风格：${escapeHtml(c.styleHint || '未设置')}</span>
       </div>
     </article>`;

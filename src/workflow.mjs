@@ -3,7 +3,7 @@ import { addEvent, inTransaction, openDatabase } from './db.mjs';
 import { ERROR_HINTS, SendError, WorkflowError } from './errors.mjs';
 import { createLogger } from './logger.mjs';
 import { countChars, decorateCopy, normalizedCopy, sourceFooter } from './copy.mjs';
-import { loadRoutes, normalizeRoutes, routeNotice, routingNotes, targetGroups, validateTargetIds } from './routes.mjs';
+import { loadRoutes, normalizeRoutes, resolveTargetGroupRefs, routeNotice, routingNotes, targetGroups, validateTargetIds } from './routes.mjs';
 import { normalizeExtraction } from './schema.mjs';
 import { approvalCodeForTask } from './qq-approval.mjs';
 import { deepClone, deepEqual, newId, newToken, nowIso, sha256, stableStringify } from './util.mjs';
@@ -158,6 +158,136 @@ export class WorkflowService {
       focus: focusOverride ?? (typeof rawItem.focus === 'string' ? rawItem.focus.trim() : ''),
       copyOrigin,
       basis: deepClone(basis),
+    };
+  }
+
+  _directDelivery(candidate, content, focus = '导员本人私聊指定；原文逐字发送，不改写') {
+    const text = String(content ?? '').replace(/\r\n?/g, '\n').trim();
+    if (!text) throw new WorkflowError('INVALID_INPUT', `「${candidate.name}」的定向发送正文不能为空`);
+    if (text.length > 20000) throw new WorkflowError('INVALID_INPUT', '导员定向发送正文超过 20000 字符上限');
+    const chars = countChars(text);
+    if (chars > candidate.maxChars) {
+      throw new WorkflowError('COPY_TOO_LONG', `导员原文共 ${chars} 字，超过目标群「${candidate.name}」上限 ${candidate.maxChars} 字；未创建任务，请缩短正文后重试。本功能不会让模型自动压缩或改写导员原文。`);
+    }
+    if (!this._adapterFor(candidate.adapter)) {
+      throw new WorkflowError('ADAPTER_UNAVAILABLE', `目标群「${candidate.name}」需要 ${candidate.adapter} 适配器，但当前插件未加载该适配器；未创建任务。`);
+    }
+    return {
+      groupId: candidate.groupId, name: candidate.name, channelId: candidate.channelId, adapter: candidate.adapter,
+      maxChars: candidate.maxChars, proactiveAllowed: candidate.proactiveAllowed === true, text, chars, focus,
+      copyOrigin: 'counselor-original',
+      basis: manualBasis(`导员本人在授权 QQ 私聊中明确指定目标群「${candidate.name}」；发送导员原文，不经过通知规则匹配或模型改写。`),
+    };
+  }
+
+  /**
+   * 导员本人私聊下达的定向群发：内容来自导员、目标群由导员明确指定。
+   * 完全不调用模型、不做通知规则路由、不追加来源行、不压缩改写；只创建 pending 任务。
+   * 是否真正发送仍由授权私聊中的本人确认码（或受控的本机确认面）决定。
+   */
+  prepareCounselorDirect({ content, targetGroupRefs, actor } = {}) {
+    if (typeof content !== 'string') throw new WorkflowError('INVALID_INPUT', 'message_text 必须是要发给群里的完整文本');
+    const text = content.replace(/\r\n?/g, '\n').trim();
+    if (!text) throw new WorkflowError('INVALID_INPUT', 'message_text 不能为空');
+    if (text.length > 20000) throw new WorkflowError('INVALID_INPUT', 'message_text 超过 20000 字符上限');
+    if (!Array.isArray(targetGroupRefs) || targetGroupRefs.length === 0) throw new WorkflowError('INVALID_TARGETS', '必须由导员明确指定目标群（target_groups 不能为空）');
+    const routes = this.currentRoutes();
+    const chosen = resolveTargetGroupRefs(targetGroupRefs, routes);
+    const now = this.iso();
+    const createdBy = actor ?? this.operator;
+    const deliveries = chosen.map((group) => this._directDelivery({
+      groupId: group.id, name: group.name, channelId: group.channelId, adapter: group.adapter ?? 'mock',
+      maxChars: group.maxChars, proactiveAllowed: group.proactiveAllowed === true,
+    }, text));
+    if (deliveries.length === 0) throw new WorkflowError('NO_TARGETS', '没有可用的定向发送目标群');
+    const selectedIds = new Set(deliveries.map((delivery) => delivery.groupId));
+    const candidates = targetGroups(routes).map((group) => ({
+      groupId: group.id, name: group.name, channelId: group.channelId, adapter: group.adapter,
+      maxChars: group.maxChars, styleHint: group.style ?? '', proactiveAllowed: group.proactiveAllowed === true,
+      suggested: selectedIds.has(group.id),
+      reasons: selectedIds.has(group.id) ? manualBasis(`导员本人在授权 QQ 私聊中明确指定目标群「${group.name}」。`) : [],
+    }));
+    const firstLine = text.split('\n').map((line) => line.trim().replace(/^#{1,6}\s*/u, '')).find(Boolean) ?? '导员定向消息';
+    const title = firstLine.length > 120 ? `${firstLine.slice(0, 120)}…` : firstLine;
+    const targetNames = deliveries.map((delivery) => delivery.name).join('、');
+    const extraction = {
+      is_notice: true,
+      title: title || '导员定向消息',
+      issuer: createdBy,
+      published_at: null,
+      published_text: '',
+      deadline_at: null,
+      deadline_text: '',
+      audiences: deliveries.map((delivery) => delivery.name),
+      actions: [`按导员本人私聊指令向 ${targetNames} 发送原文`],
+      target_group_suggestions: [],
+      uncertainties: [],
+    };
+    const modelInfo = {
+      kind: 'counselor-direct', provider: 'none', model: 'none', promptVersion: null,
+      note: '导员本人授权私聊下达的定向发送；原文逐字保留，不调用模型抽取/改写，不做通知规则路由。',
+    };
+    const taskId = newId('task');
+    const token = newToken();
+    const adapterKind = this._modeForDeliveries(deliveries);
+    const routingNotes = [{
+      type: 'info', code: 'counselor_direct',
+      text: '发送来源为导员本人的授权 QQ 私聊，目标群和正文均由导员提供；本任务为原文定向发送，不经过上级通知抽取或规则路由。',
+    }];
+    const snapshot = {
+      schemaVersion: 1,
+      taskKind: 'counselor-direct',
+      taskId,
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+      source: {
+        groupId: 'qq-private:counselor-direct',
+        groupName: '导员本人授权私聊（定向发送）',
+        msgId: `direct-${randomUUID()}`,
+        senderId: null,
+        sentAt: now,
+        rawText: text,
+        sha256: sha256(text),
+        requestedBy: createdBy,
+        requestedVia: 'qq-private-chat',
+      },
+      extraction,
+      model: modelInfo,
+      adapterKind,
+      routesVersion: routes.version ?? null,
+      candidates,
+      routingNotes,
+      deliveries,
+    };
+    inTransaction(this.db, () => {
+      this.db.prepare(`INSERT INTO tasks (
+        id, status, current_revision, created_at, updated_at,
+        source_group_id, source_group_name, source_msg_id, source_sender_id, source_sent_at, source_text,
+        title, issuer, published_at, deadline_at, deadline_text, audiences_json, actions_json, uncertainties_json,
+        model_json, adapter_kind, review_token_hash
+      ) VALUES (?, 'pending_confirmation', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        taskId, now, now,
+        snapshot.source.groupId, snapshot.source.groupName, snapshot.source.msgId, null, now, text,
+        extraction.title, extraction.issuer, null, null, '',
+        JSON.stringify(extraction.audiences), JSON.stringify(extraction.actions), JSON.stringify(extraction.uncertainties),
+        JSON.stringify(modelInfo), adapterKind, sha256(token),
+      );
+      this._insertRevision(taskId, 1, snapshot, now, 'counselor-direct');
+      this._event('info', 'prepared', taskId, {
+        revision: 1, model: modelInfo.kind, taskKind: 'counselor-direct',
+        suggested: deliveries.map((delivery) => delivery.groupId), selected: deliveries.map((delivery) => delivery.groupId),
+        simulated: adapterKind === 'mock',
+      });
+    }, { immediate: true });
+    this.logger.info('prepared_direct', { taskId, revision: 1, model: modelInfo.kind, adapter: adapterKind, targets: deliveries.map((delivery) => delivery.groupId), simulated: adapterKind === 'mock' });
+    return {
+      ignored: false, duplicate: false, taskKind: 'counselor-direct', taskId, status: 'pending_confirmation', revision: 1,
+      reviewUrl: this.reviewUrl(token), model: modelInfo, simulated: adapterKind === 'mock', adapterKind,
+      deliveries: deliveries.map((delivery) => ({ groupId: delivery.groupId, name: delivery.name, chars: delivery.chars, maxChars: delivery.maxChars, focus: delivery.focus })),
+      suggestedGroupIds: deliveries.map((delivery) => delivery.groupId),
+      uncertainties: [], routeNotes: routingNotes,
+      instructions: '这是导员本人原文的定向发送；仍须导员本人确认后才会发送。',
     };
   }
 
@@ -392,6 +522,7 @@ export class WorkflowService {
       approvedAt: row.approved_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      taskKind: snapshot.taskKind ?? 'notice',
       source: snapshot.source,
       extraction: snapshot.extraction,
       model: snapshot.model,
@@ -456,6 +587,7 @@ export class WorkflowService {
     }
     const originalRevision = row.current_revision;
     const snapshot = deepClone(this._snapshot(taskId, originalRevision));
+    const direct = snapshot.taskKind === 'counselor-direct';
     const candidateById = new Map(snapshot.candidates.map((c) => [c.groupId, c]));
     let chosenIds = targetGroupIds !== undefined
       ? this._validateCandidateIds(targetGroupIds, snapshot.candidates)
@@ -466,7 +598,9 @@ export class WorkflowService {
     if (chosenIds.length === 0) throw new WorkflowError('INVALID_TARGETS', '至少保留一个目标群；如不想发送请取消任务。');
     const previous = new Map(snapshot.deliveries.map((d) => [d.groupId, d]));
     const needGenerated = chosenIds.filter((id) => !previous.has(id) && copies[id] === undefined);
-    const generated = await this._draft(needGenerated.map((id) => candidateById.get(id)), snapshot.extraction, snapshot.source.rawText, signal);
+    const generated = direct
+      ? {}
+      : await this._draft(needGenerated.map((id) => candidateById.get(id)), snapshot.extraction, snapshot.source.rawText, signal);
     const now = this.iso();
     const orderedIds = snapshot.candidates.map((c) => c.groupId).filter((id) => chosenIds.includes(id));
     const deliveries = [];
@@ -475,6 +609,16 @@ export class WorkflowService {
       const prev = previous.get(id);
       let next;
       if (Object.prototype.hasOwnProperty.call(copies, id)) {
+        if (direct) {
+          next = this._directDelivery(candidate, copies[id], prev && prev.text === String(copies[id] ?? '').replace(/\r\n?/g, '\n').trim() ? prev.focus : '导员在私聊中修订的原文；直接发送，不改写');
+          if (prev && prev.text === next.text) {
+            next.focus = prev.focus;
+            next.copyOrigin = prev.copyOrigin;
+            next.basis = deepClone(prev.basis);
+          }
+          deliveries.push(next);
+          continue;
+        }
         const text = decorateCopy(copies[id], snapshot.extraction);
         if (text === sourceFooter(snapshot.extraction)) throw new WorkflowError('INVALID_COPIES', `「${candidate.name}」正文不能为空`);
         const chars = countChars(text);
@@ -489,6 +633,8 @@ export class WorkflowService {
         };
       } else if (prev) {
         next = deepClone(prev);
+      } else if (direct) {
+        next = this._directDelivery(candidate, snapshot.source.rawText, '导员定向发送；修订新增目标群沿用导员原文');
       } else {
         const rawItem = generated[id];
         const basis = candidate.reasons.length ? candidate.reasons : manualBasis('导员在确认卡片中手动选择；本地规则未建议该群。');
@@ -497,11 +643,13 @@ export class WorkflowService {
       deliveries.push(next);
     }
     const sameShape = deliveries.length === snapshot.deliveries.length
-      && deliveries.every((d, i) => d.groupId === snapshot.deliveries[i].groupId && normalizedCopy(d.text) === normalizedCopy(snapshot.deliveries[i].text));
+      && deliveries.every((d, i) => d.groupId === snapshot.deliveries[i].groupId
+        && (direct ? d.text === snapshot.deliveries[i].text : normalizedCopy(d.text) === normalizedCopy(snapshot.deliveries[i].text)));
     if (sameShape) return { changed: false, taskId, status: row.status, revision: originalRevision, message: '没有检测到目标群或文案变化，未创建新修订。', reviewUrl: null };
     const newRevision = originalRevision + 1;
     const before = snapshot.deliveries.map((d) => ({ groupId: d.groupId, chars: d.chars }));
     snapshot.deliveries = deliveries;
+    snapshot.adapterKind = this._modeForDeliveries(deliveries);
     snapshot.revision = newRevision;
     snapshot.updatedAt = now;
     snapshot.routingNotes = snapshot.routingNotes.filter((n) => n.code !== 'explicit_override');
@@ -513,7 +661,7 @@ export class WorkflowService {
       if (!fresh || fresh.status !== 'pending_confirmation' || fresh.current_revision !== originalRevision) {
         throw new WorkflowError('REVISION_CONFLICT', '任务状态或版本已变化（可能刚被确认或取消），本次修改未保存。请刷新卡片后重试。');
       }
-      this.db.prepare('UPDATE tasks SET current_revision = ?, updated_at = ?, approved_revision = NULL, approved_by = NULL, approved_at = NULL, review_token_hash = ? WHERE id = ?').run(newRevision, now, sha256(nextToken), taskId);
+      this.db.prepare('UPDATE tasks SET current_revision = ?, updated_at = ?, approved_revision = NULL, approved_by = NULL, approved_at = NULL, review_token_hash = ?, adapter_kind = ? WHERE id = ?').run(newRevision, now, sha256(nextToken), snapshot.adapterKind, taskId);
       this._insertRevision(taskId, newRevision, snapshot, now, actor ?? this.operator);
       const detail = {
         fromRevision: originalRevision, toRevision: newRevision,

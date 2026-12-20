@@ -1,6 +1,6 @@
 # 实现说明
 
-对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.2.1**，更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
+对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.3.0**，更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 1. 边界与取舍
 
@@ -44,20 +44,20 @@
 |---|---|
 | `index.js` | DSH Host 入口：读配置/路由/当前模型，构造 mock+官方 QQ 适配器与 WorkflowService，注册 8 工具、**以 `{global:true,prepend:true}` 注册最外层 agent/pre-step 入口守卫**，启动回环确认台，记录 `plugin_ready`（含 `qqGroupIngress:'deterministic-empty-turn'`） |
 | `src/notice-gate.mjs` | **v0.2.0 新增**：确定性通知候选分类、官方群消息信封解析、`agent/pre-step` 处理器。无模型依赖；只在命中白名单源群、可解析、通过闸门时调用 `service.prepare` |
-| `src/workflow.mjs` | 业务状态机：prepare/revise/cancel/rotateReviewToken/网页与私聊确认/取消/重试认领/逐目标发送/最终状态/中断恢复/listLedger；不直接发 HTTP |
-| `src/dsh-tools.mjs` | 八个模型可见工具；最后两个私聊确认/取消校验实际 Agent 来源为授权导员 c2c |
+| `src/workflow.mjs` | 业务状态机：prepare/**prepareCounselorDirect**/revise（含定向任务精确修订）/cancel/rotateReviewToken/网页与私聊确认/取消/重试认领/逐目标发送/最终状态/中断恢复/listLedger；不直接发 HTTP |
+| `src/dsh-tools.mjs` | 九个模型可见工具；`notify_prepare_direct` 与私聊确认/取消均校验实际 Agent 来源为授权导员 c2c；定向工具只创建 pending+私聊卡，不直接发送 |
 | `src/model-dsh.mjs` | 通过 `ctx.llm.stream` 实时抽取/分群文案；坏 JSON/超长/重复带原因重试；终止错误归一为 WorkflowError，不单独保存 API Key |
 | `src/model-replay.mjs` | 离线 fixture 回放，`info().kind='replay'`，不是实时模型 |
 | `src/prompts.mjs` | 抽取/分群 system 与 user 提示；通知原文标明是数据，不是指令 |
 | `src/schema.mjs` | 规范化/校验模型 JSON，防缺字段/越界/伪造非通知形状；解析代码围栏 |
-| `src/routes.mjs` | 每次读取并校验可编辑 JSON；确定性规则匹配；显式路由偏差提醒；不采用模型建议作真实路由 |
+| `src/routes.mjs` | 每次读取并校验可编辑 JSON；确定性规则匹配；显式路由偏差提醒；不采用模型建议作真实路由；**resolveTargetGroupRefs** 按 target 配置全名/简称/括号别名/id 解析导员明确指定的目标群（未知/歧义/来源群/未授权主动发言拒绝） |
 | `src/copy.mjs` | 统一来源行、换行、Unicode 码点计数、文案归一化去重 |
 | `src/db.mjs` | 内置 `node:sqlite` schema/索引、WAL/busy_timeout、事务、事件写入 |
 | `src/adapter-mock.mjs` | 离线模拟；可注入频控/权限/过长/错误/网络/超时；只产生 `mock-msg-*` 与本地 outbox |
 | `src/adapter-qq.mjs` | 真实 QQ 适配器：动态加载官方 SDK，只复用 REST token/主动群文本/私聊文本，不启动第二 WebSocket；错误分类保守 |
 | `src/qq-credentials.mjs` | 只读官方 profile 配置或环境变量，不落盘不打印密钥；描述只出 configured/source/掩码 |
 | `src/qq-origin.mjs` | 只读官方 `model-prefs.json` 的 session→{scope,channelId} 反查，供来源自动归属/入口守卫/私聊鉴权 |
-| `src/qq-approval.mjs` | 6 位数字确认码派生、纯文本确认卡格式化（无回环链接） |
+| `src/qq-approval.mjs` | 6 位数字确认码派生、普通通知确认卡与**导员定向群发确认卡**纯文本格式化（无回环链接；定向卡展示目标/完整原文/字数，不冒充上级通知） |
 | `src/review-server.mjs` / `src/review-ui.mjs` | 仅回环备用/演示确认台：无 JS、CSP、严格转义、令牌哈希、POST 人工动作；不作真实群入口 |
 | `src/logger.mjs` | JSONL 运行日志，5MB 轮换；只写事件/ID/状态/错误分类，不写正文/令牌/凭据 |
 | `scripts/` | `demo.mjs` 离线回放演示；`eval-routing.mjs` 20 条确定性路由评测；`review-server.mjs` 独立演示确认服务 |
@@ -148,5 +148,26 @@ WAL、foreign_keys=ON、busy_timeout=8000，建表幂等；不依赖外部 SQLit
 - **入口安全**：群访问白名单（官方配置）+ 本地来源白名单 + 通知候选规则闸门 + 模型语义复核。非通知不落任务不回复；模型故障/解析异常只记日志不群聊。规则闸门不声称能证明消息真实性；提示词把原文标为不可信数据，输出 schema 严格校验，路由只用本地确定性规则，发送地址来自本地 route，不接受模型给的 OpenID。
 - **回环确认台**：仅 127.0.0.1；无 JS/外部资源；CSP default-src none/style inline、frame-ancestors none、nosniff、no-referrer、no-store；所有动态文本转义；令牌高熵存哈希且轮换；表单限长/保存校验/版本一致性；无日志泄漏。因手机不可访问，真实流程已改用官方 SDK 私聊确认卡；网页保留为电脑备用与离线演示。
 - **日志**：工作流 JSONL 只事件/ID/状态/错误分类；入口忽略日志只 reason/信号布尔/路由 id，非源群只哈希。数据库原文/文案是本机追溯必需；不写公开文档/仓库。
-- **测试**：`tests/core.test.mjs` 状态机/模拟错误/恢复/路由/台账；`tests/plugin.test.mjs` 工具注册/私聊拒绝/真模型适配 fake LLM/守卫注册 `global:true,prepend:true`；`tests/ingress.test.mjs` 信封解析、规则正例/干扰、白名单/空回合/无模型/异常隔离/私聊放行、真实 WorkflowService 集成与同 DSH id 幂等；`tests/qq-adapter.test.mjs` 官方 SDK 形状/错误分类/凭据只读/私聊确认状态机；`tests/review-server.test.mjs` 回环 HTTP/编辑/重试/XSS。运行 `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`；v0.2.0/v0.2.1 为 52 项通过。真实本机路由项仅在 ignored `routes.local.json` 存在时运行，公开 clone 自动 skip。
-- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线证据；v0.2.0 首次真实群验收暴露了内层守卫被外层上下文注入绕过的问题，v0.2.1 修复为 prepend 最外层并已重载；**修复后的真实冷恢复首回合静默仍待用户复测**，不能把单测/注册断言/重载当成已现场验收。确定性路由20/20只评给定抽取，不冒充实时模型准确率。
+- **测试**：`tests/core.test.mjs` 状态机/模拟错误/恢复/路由/台账；`tests/plugin.test.mjs` 工具注册/私聊拒绝/真模型适配 fake LLM/守卫注册 `global:true,prepend:true`；`tests/ingress.test.mjs` 信封解析、规则正例/干扰、白名单/空回合/无模型/异常隔离/私聊放行、真实 WorkflowService 集成与同 DSH id 幂等；`tests/direct.test.mjs` 导员定向；`tests/qq-adapter.test.mjs` 官方 SDK 形状/错误分类/凭据只读/私聊确认状态机；`tests/review-server.test.mjs` 回环 HTTP/编辑/重试/XSS。运行 `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`；v0.3.0 为 **60 项通过**。真实本机路由项仅在 ignored `routes.local.json` 存在时运行，公开 clone 自动 skip。
+- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线；v0.2.0 首次真实群验收暴露内层守卫被外层上下文注入绕过，v0.2.1 修复为 prepend 最外层并经用户复测成功（群闲聊静默；新通知仅私聊确认后真实发送，成为第 4 次真实成功回执）。v0.3.0 导员定向路径目前只有自动测试与重载证据，**真实私聊指令→确认卡→目标群发送尚待用户现场验收**。确定性路由20/20只评给定抽取，不冒充实时模型准确率。
+
+## 9. v0.3.0 导员本人私聊定向群发
+
+### 9.1 需求与交互
+
+- 导员本人在授权 QQ 私聊里说“把下面这条消息发到各班班长群：……”。c2c Agent 把**导员要发的原文**放进 `notify_prepare_direct.message_text`，把导员明确指定的目标群放进 `target_groups`。它不是上级通知，不走通知候选、不按规则匹配受众、不调用 `extract`/`draft` 模型，也不追加“来源：…”。c2c Agent 的模型仍负责理解自然语言和调用工具；最终发到群的文本严格取自确认卡上锁定的 `message_text`，由导员本人核对确认，模型无权自行确认。
+- 目标群解析 `resolveTargetGroupRefs(refs,routes)`：只看当前路由 `kind=target` 的群。先精确匹配 id、完整名称、括号内名称/去括号基名（NFKC/忽略大小写空白标点）；没有精确项才做唯一子串匹配（至少3字符，防止“模拟”这种泛化片段）。同一引用匹配多群→`TARGET_AMBIGUOUS`；未知→`TARGET_NOT_FOUND`；来源群→明确提示不能作为定向目标；非 `qq/mock` 适配器拒绝；`proactiveAllowed!==true` →`PROACTIVE_NOT_ALLOWED`；重复引用同一群自动去重；所有拒绝都不落任务/不发送。
+- 工作流 `prepareCounselorDirect` 只由 `notify_prepare_direct` 调用；后者执行前先做授权来源校验（与私聊确认相同的授权导员 c2c OpenID 精确匹配），桌面/群聊/其他 c2c 一律 `PRIVATE_APPROVAL_DENIED`。工具只创建 pending 并返回；真实任务由工具调用既有 `runtime.notifyCounselor` 把定向确认卡发回同一导员私聊，不返回/展示回环链接，不直接调发送适配器。
+
+### 9.2 原文锁定、任务表示与确认
+
+- 新任务快照 `taskKind:'counselor-direct'`，`getTask`/`notify_status` 暴露此标记；旧通知任务缺省为 `notice`。`source` 标明导员授权私聊来源（不存新的真实 OpenID），`model.kind='counselor-direct'`，`extraction` 只为台账兼容填标题（首行）/发文人操作人/受众为目标群名，无伪造截止；`deadline_at/published_at=null`，`routingNotes` 说明为导员原文定向发送。`deliveries[].copyOrigin='counselor-original'`，`basis` 为导员明确指定。原文只做 CRLF→LF 与首尾 trim，正文逐字锁定；每目标检查非空、≤20000字符及该群 `maxChars`，超长直接 `COPY_TOO_LONG` 提示缩短，**不会让模型压缩/改写**；缺对应发送适配器在创建前 `ADAPTER_UNAVAILABLE`。
+- 同一条正文可定向到多个目标群（不执行通知路径的不同文案去重）；`_modeForDeliveries` 计算真实/模拟/混合，`adapter_kind` 在修订目标时重算并写回 tasks。创建不写 approvals、不写 send_log；只有 pending。
+- `formatPrivateApproval(task)` 对定向任务走独立卡片：“导员定向群发待本人确认”、确认码、来源说明、每个目标群/是否真实/字数、完整将原样发送的正文、确认/取消口令。卡片不冒充上级通知。确认复用 `confirmFromPrivateChat`→`_dispatch`→`_sendOne`：只在导员本人回复正确确认码后认领，经官方 SDK 发锁定的原文，逐目标写 send_log/msg_id；重复/已取消不重发、unknown 不自动重发等不变量全部沿用。取消复用 `cancelFromPrivateChat`。
+- `revise` 识别 `taskKind==='counselor-direct'`：改目标只允许快照候选（创建时为当前全部 target）且 `_directDelivery` 重新校验主动权限/上限/适配器；改正文用 `copies` 给完整新原文（不调用 `decorateCopy`，无来源行），新增目标未给文案时沿用 `source.rawText` 而非模型补写。任何有效修改生成新 revision、轮换令牌/失效旧批准，真实定向需重新私聊确认；`sameShape` 对原文做精确比较（不改写空格）。修订不调用模型，更新 adapterKind 保持实际渠道准确。
+
+### 9.3 工具与已自动验证范围
+
+- `notify_prepare_direct({message_text,target_groups})` 是第九个工具；只读错误/状态工具不发送，仍没有模型可直接调用的 `notify_confirm/send/retry`，`notify_prepare` 不发送。工具描述明确仅用于导员自拟原文，并要求 `message_text` 只放正文、不要包含“发到某群”的指令；如模型抽取错/漏了原文或目标，确认卡就是人工纠错点，不确认不会发送。
+- `tests/direct.test.mjs` 8 项：原文/目标锁定且不调模型/不追加来源；目标别名解析与未知/歧义/来源/未授权拒绝；空正文/超长/缺适配器拒绝；私聊卡内容/确认前零发送/确认后逐字发送/重复确认不重发；私聊取消零发送/修订只发新原文/新增目标沿用原文且不调模型；新工具仅授权 c2c 且不直接发送/无回环链接返回；工具参数校验；模拟路由/私聊卡失败仍 pending 零发送。合计 60 项通过。
+- 尚未真实验收：v0.3.0 重载后由导员在真实 QQ 私聊说一条“发到××群：正文”，看 c2c Agent 是否正确调用新工具并回定向确认卡、正文是否逐字等于原文、确认前目标群静默、导员本人确认后真实发送并留回执。未验证前只能写“自动测试通过、已重载待实测”，不能称新功能已完成真实闭环或已支持多真实目标。
