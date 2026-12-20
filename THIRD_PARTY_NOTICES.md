@@ -42,7 +42,7 @@
 
 本次没有重新加载完整比赛通知 PDF；工作依据是用户提供的任务提示和既有设计草稿，未从外部素材复制内容。
 
-## 6. 0.1.0 真实 QQ 接入后的依赖说明（2026-12-20）
+## 6. v0.1.0 真实 QQ 接入后的依赖说明（2026-12-20）
 
 - 官方 `@tencent-connect/dsh-qqbot@0.5.6` 已由用户安装并绑定到本机 DSH profile（MIT）。本项目不打包其代码，只通过 DSH 工具/会话及官方插件已保存的配置协作。
 - 真实 `QqBotAdapter` 在运行时从当前 profile 动态加载官方 `@tencent-connect/qqbot-nodejs@1.1.0`（MIT）的 `QQBot` 做官方 REST 发送；不修改、不复制 SDK，不启用第二 WebSocket。第三方包及凭据不随仓库提交，后续分发安装时按其 LICENSE 保留声明。

@@ -1,8 +1,8 @@
 # Changelog
 
-本项目从 `0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `x.x.x` 规则记录。
+本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
-## 0.1.0 — 2026-12-20
+## v0.1.0 — 2026-12-20
 
 首个入库的可回滚基线：辅导员工作流智能体第一版“通知与群消息分发”。
 

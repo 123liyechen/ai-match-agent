@@ -2,7 +2,7 @@
 
 这是“辅导员工作流智能体”的第一个可插拔工作流：把上级群通知变成**经导员确认、发到正确目标群、并有据可查的任务**。它不是一个独立群发脚本——工作流注册为 DSH Host 插件，复用当前 DSH 会话模型、SQLite 台账，并支持 QQ 私聊确认或本机网页确认，后续周报可以直接读取这里产生的任务。
 
-> **0.1.0 当前状态（2026-12-20）**：本机已完成真实 QQ 临时群验证——官方 `@tencent-connect/dsh-qqbot@0.5.6` 收到“上级群1”的非 @ 文本，工作流用实时模型抽取、路由并生成“下级群1（各班班长群）”文案，再通过官方 `@tencent-connect/qqbot-nodejs` 私聊发送确认卡；导员回复 6 位数字确认码后真实发送成功并记录 QQ `msg_id`。模拟适配器继续用于离线演示/自动测试。所有真实发送仍必须由导员本人确认，没有无人确认自动群发。
+> **v0.1.0 当前状态（2026-12-20）**：本机已完成真实 QQ 临时群验证——官方 `@tencent-connect/dsh-qqbot@0.5.6` 收到“上级群1”的非 @ 文本，工作流用实时模型抽取、路由并生成“下级群1（各班班长群）”文案，再通过官方 `@tencent-connect/qqbot-nodejs` 私聊发送确认卡；导员回复 6 位数字确认码后真实发送成功并记录 QQ `msg_id`。模拟适配器继续用于离线演示/自动测试。所有真实发送仍必须由导员本人确认，没有无人确认自动群发。
 
 ![导员待确认卡片](docs/screenshots/review-pending.png)
 
@@ -228,7 +228,7 @@ node scripts/eval-routing.mjs
 - `config/`、`samples/`：可编辑路由、模拟通知与明确标注的离线回放 fixture、20 条路由样例、配置示例。
 - `tests/` 与 `scripts/`：自动化验证、演示、路由评测、独立确认服务。
 
-## 8. 真实 QQ 与私聊确认（0.1.0 实现更新）
+## 8. 真实 QQ 与私聊确认（v0.1.0 实现更新）
 
 - **接入**：本机安装并绑定官方 `@tencent-connect/dsh-qqbot@0.5.6`。真实 QQ 适配器 `src/adapter-qq.mjs` 使用官方 `@tencent-connect/qqbot-nodejs@1.1.0` 的 `QQBot` REST 发送，不另开 WebSocket，不复制或改写 QQ 协议。凭据只在运行时只读来自环境变量（`QQBOT_APPID`/`QQBOT_SECRET`）或官方插件已经写入 profile 的 `im-qqbot` 配置，不写入本项目/日志/模型输出。
 - **真实来源映射**：官方插件把 `qqbot:<appid>:group:<group_openid>` 映射到 DSH 会话 id（`~/.dsh-qqbot/model-prefs.json`）。`notify_prepare` 在 QQ 群 Agent 中执行时只读反查当前 `exec.agent.id`，自动记录真实来源 `group_openid` 与路由中的可读群名，不靠模型猜来源。
