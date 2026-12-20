@@ -2,7 +2,22 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
-## v0.2.0 — 2026-12-20
+## v0.2.1 — 2026-12-20
+
+### 修复
+
+- **真实群验收发现并修复冷恢复首回合泄漏**：v0.2.0 的全局 `agent/pre-step` 守卫用普通 `ctx.on` 注册，位于部分 DSH 内建监听器内层；会话恢复后首个群回合，内建监听器把 PTC/时间/运行时上下文等提醒追加到守卫返回的空消息，DSH 因而启动一个没有原始群消息的步骤，群 Agent 基于旧历史生成自由文本并发送到群。工作流本身的通知处理、私聊确认卡与用户私聊取消均正常；新任务未审批、未发送。
+- `index.js` 改为 `ctx.on('agent/pre-step', ingress.handle, { global: true, prepend: true })`，让守卫成为 waterfall 最外层；返回 `{kind:'enter',messages:[]}` 后整条链终止，内层上下文/技能注入不再能把空 decision 改成非空步骤。
+- `tests/plugin.test.mjs` 增加守卫必须 `prepend:true` 的回归断言，保留 `global:true` 断言。
+- README / IMPLEMENTATION / VERIFICATION 增加真实事故证据、根因与 v0.2.1 复测清单。本机项目插件已重载为 v0.2.1；仍待用户在授权临时群复测重载后的首条群消息是否严格静默。
+
+### 验证
+
+- `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`：52 项通过，0 失败。
+- 重载日志 `plugin_ready` 带 `qqGroupIngress:"deterministic-empty-turn"`；health `ok:true, simulated:false, mode:"mock+qq"`。
+- 真实台账：qq sent=3（历史）、qq cancelled=1（用户取消本次新任务）、mock pending=2；`send_log` 仍为 3 条 sent。本轮无新增真实发送。
+
+## v0.2.0 — 2026-12-20（群入口静默存在冷恢复首回合泄漏，已由 v0.2.1 修复）
 
 向后兼容新增：把真实 QQ 群的自动入口从“群 Agent 自由决定是否调工具/回复”改为确定性入口守卫，并完成本机官方 QQ 插件群访问白名单加固。
 

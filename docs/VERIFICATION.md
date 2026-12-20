@@ -1,6 +1,6 @@
 # 验证记录
 
-日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，**最新 v0.2.0 的验证与未验证边界见第 7 节**。
+日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，第 7 节是 v0.2.0 的实现/自动测试，**最新 v0.2.1 的真实事故复盘、修复与复测边界见第 8 节**。
 
 ## 1. 自动化测试
 
@@ -121,3 +121,31 @@ node scripts/eval-routing.mjs
 - **规则闸门质量**：自动测试是给定规则样例，不是真实模型统计评测；未覆盖的正式写法可能被漏掉（可 `#通知` 显式触发），像通知的边界广告可能交模型复核。尚未做 20–30 条脱敏/虚构样本的实时模型抽取/路由/安全评测。
 - **真实多目标/失败分支/私聊修订取消**：仍只有单真实目标群的三次成功发送基线；真实多群不同文案与隔离、频控/权限/过长/断网/重启、私聊取消零发送、修订后旧码失效重发新卡、重复确认不重发均未新实测；相关行为仍由既有模拟/单元测试覆盖。
 - 周报/其他工作流、图片/附件/语音自动识别、多导员公网部署均未实现；比赛提交前仍需脱敏和 demo 脚本打磨。真实 QQ 仍只允许用户授权的临时群，且每次真实发送必须由导员本人确认。
+
+## 8. v0.2.1 真实群验收事故与修复：守卫必须 prepend 到 waterfall 最外层（2026-12-20）
+
+本节是当前最新现场口径；v0.2.0 第 7 节“空 enter 不调模型”的结论在“守卫是最外层”时才成立，v0.2.0 实测未满足这个前提。
+
+### 8.1 用户报告的现象与本机证据
+
+- 用户在授权临时群实测 v0.2.0。约 18:55（Asia/Shanghai）在来源群“上级群1”发虚构模拟通知后，工作流本身行为正常：`workflow.jsonl` 出现 `extract_started` → `prepared`（新真实任务、`adapter_kind=qq`、`pending_confirmation`、来源路由 `qq-src-upper-1`、`reason=formal_title`、`source_msg_id` 前缀 `dsh-msg:`）→ `qq_group_notice_accepted` → `approval_prompt_sent`；SQLite 新任务未审批、未写任何新 `send_log`。随后用户本人通过授权私聊发 `取消发送 <码>`，私聊 Agent 调 `notify_private_cancel` 成功，任务变 `cancelled`、`send_log` 仍只有历史 3 条 sent。也就是说**真实通知入口/私聊确认/取消状态机正常，真实发送仍只有历史三次**。
+- 但来源群 DSH 会话同一回合在通知被处理后又出现 `step/start` 与新的 `assistant/message`，文本正是用户看到的“目前没有新的操作需要处理。两条通知任务仍处于‘待导员确认’状态……”。这条 assistant 是群会话旧历史产生的自由文本，并非私聊确认卡被错发，也不是工作流新建的通知文案。
+- 同一时段还发现目标群“下级群1”在重载后的第一条“收到，谢谢老师！”也触发了同类泄漏：群会话出现 `step/start` 和 assistant“已就绪。请告诉我需要继续做什么。”；第二次同群闲聊才以空回合 completed 静默。工作流日志对两群消息分别记录了 `qq_group_ignored`（非源群 `not_allowed_source`；来源群则因为通知候选正常受理），所以模型调用来自 DSH 群会话，不是工作流模型抽取/文案调用之外的意外发送；`send_log` 无新增，未向目标群发送任务文案。
+
+### 8.2 根因
+
+- 读取官方 QQ 会话 `.zstd`（多帧解压，只读临时群会话）显示：通知触发的新 turn 中，原始入站 UserMessage 已被认领移除，但随后出现 `ptc-mode`、`time-context`、`runtime-context`、工具更新等系统提醒作为进入步骤的 user-role 消息；**没有把原始通知再次提交给群模型**。群 Agent 的模型基于旧会话历史与提醒生成了泛泛的状态回复。
+- 核对安装版 DSH `0.3.0-rc.4` 源码：`agent/pre-step` 是 Cordis `waterfall`；多个内建监听器会包裹 `next()` 并在下游接受后追加/维护上下文（如 PTC 环境提醒、时间上下文、技能/工具提醒等），返回非空 `messages`。v0.2.0 的入口守卫用普通 `ctx.on` 注册，位于部分内建监听器内层；守卫返回的空 `enter` 被外层继续加工成“只有系统提醒、没有原通知”的非空步骤，于是 loop 调模型。第二次同群回合没有首批注入，空 enter 才真正保持空，所以看起来“第二条才安静”。这解释了为什么仅靠单测/内层契约推断不够：必须保证守卫是整条 waterfall 的最外层。
+
+### 8.3 v0.2.1 修复与已验证范围
+
+- `index.js` 改为 `ctx.on('agent/pre-step', ingress.handle, { global: true, prepend: true })`；`tests/plugin.test.mjs` 增加 `options.prepend === true` 断言。Cordis `prepend` 把 hook 放到队首；最外层守卫不调用 next 直接返回空 `enter`，内层任何提醒/上下文注入都不会运行，loop 首步 completed，不启动模型或产生 assistant 文本。
+- 全量自动测试再次实际运行：**52 项通过，0 失败**（其中插件守卫注册断言同时检查 global 与 prepend）。`node scripts/eval-routing.mjs` 未改代码，仍为 20/20 口径。
+- 项目插件已再次通过 `plugin_manager set_plugin` 重载：`workflow.jsonl` 在 `2026-12-20T11:00:19.435Z`/`.437Z` 记录 `review_server_started`/`plugin_ready`（`qqGroupIngress:"deterministic-empty-turn"`），health 实际返回 `ok:true, simulated:false, mode:"mock+qq", adapters:["mock","qq"]`。版本号/文档/标签更新为 `v0.2.1`。
+- 现状数据：tasks = qq sent 3、qq cancelled 1（本次用户取消的新任务）、mock pending_confirmation 2；send_log status=sent 仍 3。本轮没有新增任何真实发送或真实目标群通知文案发送。
+
+### 8.4 仍需用户复测（v0.2.1 不能仅凭单测宣称现场已修复）
+
+- 请 v0.2.1 重载后的首条群消息复测冷恢复路径：在目标群或来源群先发一句闲聊，预期群内完全没有任何新 assistant 气泡；对应群 DSH 会话新一轮不应出现 `step/start`/`request/header`/`assistant/message`，仅 `turn/start` →（可选 inbox 认领）→ `turn/end completed`；`workflow.jsonl` 有对应 `qq_group_ignored`，tasks/send_log 不增。首次复测尤其重要，因为事故只在重载后首回合注入时出现。
+- 再发新的虚构正式通知（或 `#通知 ...`）应只生成新 pending 并私聊导员，群内同样无回复；只有用户本人在私聊明确回复新确认码才会真实发送，桌面 Agent 不代确认。若复测仍泄漏，立即停止宣称静默完成，保留会话/工作流日志继续排查新增的 prepend 外层监听器；不要通过放宽官方访问范围或改成 `reject` 绕过。
+- 真实入站 QQ 原始 msg_id 幂等、多目标隔离、真实失败分支、私聊修订/取消/重复确认、20–30 条实时模型质量评测仍是后续待办。

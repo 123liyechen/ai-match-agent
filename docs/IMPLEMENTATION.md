@@ -1,6 +1,6 @@
 # 实现说明
 
-对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.2.0**，更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
+对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.2.1**，更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 1. 边界与取舍
 
@@ -11,12 +11,12 @@
 
 ## 2. 两种入口与总体数据流
 
-### 2.1 真实 QQ 群自动入口（v0.2.0）
+### 2.1 真实 QQ 群自动入口（v0.2.x；v0.2.1 修复注册外层）
 
 ```text
 官方 dsh-qqbot 群 WebSocket 事件（已过官方 access/mention 等中间件）
   → 官方 handleInbound 对该群 DSH Agent followup 一条 UserMessage（含官方文本信封）
-  → 本项目 index.js 注册的全局 agent/pre-step waterfall
+  → 本项目 index.js 以 {global:true, prepend:true} 注册在最外层的 agent/pre-step waterfall
       → resolveQqSessionOrigin({agentId}) 只读官方 model-prefs：scope=group
       → 本插件入口守卫接管：process(payload, origin) 后固定返回 {kind:'enter', messages:[]}
           → 不在 routes.currentRoutes().groups 的 adapter=qq + kind=source 白名单：静默忽略
@@ -42,7 +42,7 @@
 
 | 文件 | 责任 |
 |---|---|
-| `index.js` | DSH Host 入口：读配置/路由/当前模型，构造 mock+官方 QQ 适配器与 WorkflowService，注册 8 工具、**全局 agent/pre-step 入口守卫**，启动回环确认台，记录 `plugin_ready`（含 `qqGroupIngress:'deterministic-empty-turn'`） |
+| `index.js` | DSH Host 入口：读配置/路由/当前模型，构造 mock+官方 QQ 适配器与 WorkflowService，注册 8 工具、**以 `{global:true,prepend:true}` 注册最外层 agent/pre-step 入口守卫**，启动回环确认台，记录 `plugin_ready`（含 `qqGroupIngress:'deterministic-empty-turn'`） |
 | `src/notice-gate.mjs` | **v0.2.0 新增**：确定性通知候选分类、官方群消息信封解析、`agent/pre-step` 处理器。无模型依赖；只在命中白名单源群、可解析、通过闸门时调用 `service.prepare` |
 | `src/workflow.mjs` | 业务状态机：prepare/revise/cancel/rotateReviewToken/网页与私聊确认/取消/重试认领/逐目标发送/最终状态/中断恢复/listLedger；不直接发 HTTP |
 | `src/dsh-tools.mjs` | 八个模型可见工具；最后两个私聊确认/取消校验实际 Agent 来源为授权导员 c2c |
@@ -90,9 +90,11 @@
 
 **保证范围**：被规则拒绝的消息不调用 `service.prepare`/任何 LLM、不写 tasks/revisions、不回复群；只写一条无正文的 JSONL 分类日志。通过候选但模型判非通知也不会回复群（入口仍空回合）。规则可能漏掉非规范正式通知，也可能将很像通知的边界内容交模型复核；这是可解释的保守规则，不是统计语义分类器。
 
-### 4.3 空回合与静默
+### 4.3 空回合与静默（必须是最外层）
 
 `handle(payload,next)` 对群始终 `return {kind:'enter',messages:[]}`，不调用 next（默认 next 会附加运行时上下文并进入模型）。安装版 DSH agent loop 在该状态首步直接 completed，unopened claims 结算；官方 QQ 插件只对 assistant/message 发送文本，且 completed 不是 error 不触发 turnFailureNotice。这是“不回复”的实现依据。把 `return {kind:'reject'}` 当静默是错的：官方插件会把 blocked 翻成群失败提示；本项目不用 reject。
+
+**v0.2.1 必修条件——守卫必须是 waterfall 最外层**：安装版 Cordis `waterfall` 从最先注册的 hook 到最内层依次包装；`ctx.on(..., {prepend:true})` 把监听器放到 hooks 队首。DSH 内建的 ptc/time-context/skill/action 等 pre-step 监听器会包裹内层 `next()` 并追加上下文。如果本守卫在内层只返回空 enter，外层监听器仍可把运行时上下文、技能提醒、工具更新等追加成非空 `messages`，于是 DSH 启动一个**没有原始群消息、只有系统提醒**的步骤，模型基于旧会话历史自由发挥，官方 QQ 插件再把文本发回群。v0.2.0 真实事故正是如此：会话恢复后的首个群回合被注入上下文而泄漏，第二次同群回合无注入则正常空回合。因此 v0.2.1 用 `{global:true,prepend:true}` 注册；守卫不调用 next 即终止整条链，内层所有注入监听器和默认 next 都不会运行。`tests/plugin.test.mjs` 断言 `global` 与 `prepend` 均为 true。以后若增加新的最外层 pre-step 逻辑，必须重新验证空 decision 不被改写，并做真实冷恢复首回合复测。
 
 ### 4.4 直接 prepare 与幂等
 
@@ -146,5 +148,5 @@ WAL、foreign_keys=ON、busy_timeout=8000，建表幂等；不依赖外部 SQLit
 - **入口安全**：群访问白名单（官方配置）+ 本地来源白名单 + 通知候选规则闸门 + 模型语义复核。非通知不落任务不回复；模型故障/解析异常只记日志不群聊。规则闸门不声称能证明消息真实性；提示词把原文标为不可信数据，输出 schema 严格校验，路由只用本地确定性规则，发送地址来自本地 route，不接受模型给的 OpenID。
 - **回环确认台**：仅 127.0.0.1；无 JS/外部资源；CSP default-src none/style inline、frame-ancestors none、nosniff、no-referrer、no-store；所有动态文本转义；令牌高熵存哈希且轮换；表单限长/保存校验/版本一致性；无日志泄漏。因手机不可访问，真实流程已改用官方 SDK 私聊确认卡；网页保留为电脑备用与离线演示。
 - **日志**：工作流 JSONL 只事件/ID/状态/错误分类；入口忽略日志只 reason/信号布尔/路由 id，非源群只哈希。数据库原文/文案是本机追溯必需；不写公开文档/仓库。
-- **测试**：`tests/core.test.mjs` 状态机/模拟错误/恢复/路由/台账；`tests/plugin.test.mjs` 工具注册/私聊拒绝/真模型适配 fake LLM/守卫注册；`tests/ingress.test.mjs` 信封解析、规则正例/干扰、白名单/空回合/无模型/异常隔离/私聊放行、真实 WorkflowService 集成与同 DSH id 幂等；`tests/qq-adapter.test.mjs` 官方 SDK 形状/错误分类/凭据只读/私聊确认状态机；`tests/review-server.test.mjs` 回环 HTTP/编辑/重试/XSS。运行 `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`；v0.2.0 为 52 项通过。真实本机路由项仅在 ignored `routes.local.json` 存在时运行，公开 clone 自动 skip。
-- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线证据；v0.2.0 新入口的真实群实收/静默未实测，不能把单测/重载当成现场验收。确定性路由20/20只评给定抽取，不冒充实时模型准确率。
+- **测试**：`tests/core.test.mjs` 状态机/模拟错误/恢复/路由/台账；`tests/plugin.test.mjs` 工具注册/私聊拒绝/真模型适配 fake LLM/守卫注册 `global:true,prepend:true`；`tests/ingress.test.mjs` 信封解析、规则正例/干扰、白名单/空回合/无模型/异常隔离/私聊放行、真实 WorkflowService 集成与同 DSH id 幂等；`tests/qq-adapter.test.mjs` 官方 SDK 形状/错误分类/凭据只读/私聊确认状态机；`tests/review-server.test.mjs` 回环 HTTP/编辑/重试/XSS。运行 `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`；v0.2.0/v0.2.1 为 52 项通过。真实本机路由项仅在 ignored `routes.local.json` 存在时运行，公开 clone 自动 skip。
+- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线证据；v0.2.0 首次真实群验收暴露了内层守卫被外层上下文注入绕过的问题，v0.2.1 修复为 prepend 最外层并已重载；**修复后的真实冷恢复首回合静默仍待用户复测**，不能把单测/注册断言/重载当成已现场验收。确定性路由20/20只评给定抽取，不冒充实时模型准确率。

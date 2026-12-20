@@ -1,8 +1,8 @@
-# 辅导员工作流 · 通知与群消息分发（v0.2.0）
+# 辅导员工作流 · 通知与群消息分发（v0.2.1）
 
 这是“辅导员工作流智能体”的第一个可插拔工作流：把上级群通知变成**经导员确认、发到正确目标群、并有据可查的任务**。它不是独立群发脚本——工作流作为 DSH Host 插件运行，复用当前 DSH 模型与 SQLite 台账，支持 QQ 私聊确认和本机网页确认。QQ 机器人只是入口/渠道；本轮只实现“通知与群消息分发”，没有实现完整周报、催办或其他工作流。
 
-> **当前状态（2026-12-20，v0.2.0）**：真实 QQ 链路已在用户授权的两个临时群做过基线验证：上级群非 @ 文本 → 官方 `@tencent-connect/dsh-qqbot@0.5.6` → 实时 `deepseek-account/deepseek-flash` 抽取/路由/分群文案 → 官方 `@tencent-connect/qqbot-nodejs@1.1.0` 主动私聊导员 → 导员回复 6 位数字确认码 → 真实目标群发送并记录回执。v0.2.0 新增**确定性 QQ 群入口守卫**：群消息不再交给群聊 Agent/LLM 自由回复，闲聊在模型前静默丢弃；并已在本机用官方插件配置写入器将群访问收紧为两个临时群白名单、关闭群内斜杠命令。真实 QQ 发送仍必须由导员本人确认，没有无人确认自动群发。
+> **当前状态（2026-12-20，v0.2.1）**：真实 QQ 链路已在用户授权的两个临时群做过基线验证：上级群非 @ 文本 → 官方 `@tencent-connect/dsh-qqbot@0.5.6` → 实时 `deepseek-account/deepseek-flash` 抽取/路由/分群文案 → 官方 `@tencent-connect/qqbot-nodejs@1.1.0` 主动私聊导员 → 导员回复 6 位数字确认码 → 真实目标群发送并记录回执。v0.2.0 新增**确定性 QQ 群入口守卫**，v0.2.1 修复真实群验收发现的冷恢复首个群回合泄漏（守卫改为 `prepend` 位于 waterfall 最外层，其他内建上下文注入不再能把空输入变成可运行步骤）；并已在本机用官方插件配置写入器将群访问收紧为两个临时群白名单、关闭群内斜杠命令。真实 QQ 发送仍必须由导员本人确认，没有无人确认自动群发。
 
 ![导员待确认卡片（早期模拟演示截图，不是真实 QQ 截图）](docs/screenshots/review-pending.png)
 
@@ -10,9 +10,9 @@
 
 | 能力 | 状态 | 证据 |
 |---|---|---|
-| DSH Host 插件 `@counselor/notification-workflow`，八个 `notify_*` 工具 | 已安装到当前 `desktop` profile，`active`；新增全局 `agent/pre-step` 守卫 | [验证记录](docs/VERIFICATION.md) 第 7 节 |
+| DSH Host 插件 `@counselor/notification-workflow`，八个 `notify_*` 工具 | 已安装到当前 `desktop` profile，`active`；新增最外层全局 `agent/pre-step` 守卫（v0.2.1） | [验证记录](docs/VERIFICATION.md) 第 7–8 节 |
 | **P0 群访问白名单** | 本机官方 `im-qqbot` 配置已持久化：`access.groupMode=allowlist`，`groupAllow` 只含授权的两个临时群；`commandMode=disabled`；导员 c2c 白名单保留 | 官方插件自身 `updateProfileConfig` 写入并 HMR 重载，插件 fiber `active` |
-| **P0 确定性入口守卫** | QQ 群回合一律不进入群 Agent 模型；只对白名单源群、官方信封可解析、确定性判定为正式通知候选（或显式 `#通知`）的文本调用工作流 | `src/notice-gate.mjs`；10 项入口测试（含 WorkflowService 集成） |
+| **P0 确定性入口守卫** | 守卫以 `prepend` 成为最外层；QQ 群回合不再进入群 Agent 模型；只对白名单源群、官方信封可解析、确定性判定为正式通知候选（或显式 `#通知`）的文本调用工作流 | v0.2.1 修复后已重载；10 项入口测试（含 WorkflowService 集成）+ 插件注册顺序断言 |
 | 当前 DSH 模型实时识别 + 结构化抽取 + 分群不同文案 | 真实模型与真实 QQ 基线链路已验证；20/20 仅是确定性路由评测，不是实时模型准确率 | 第 8 节 |
 | 本地可编辑路由 + 每群不同文案 + 确定性来源行 | 已实现；20 条预给定抽取的模拟路由样例精确集合 20/20 | `node scripts/eval-routing.mjs` |
 | 人工确认（QQ 私聊六位码 / 本机网页备用） | 已实现并真实验证；真实任务不把文案或确认码贴回群 | [验证记录](docs/VERIFICATION.md) 第 6 节 |
@@ -27,7 +27,7 @@
 ```text
 QQ 群（官方 dsh-qqbot 已放行）
   → 官方插件按群建独立 DSH Agent 会话，把群消息放入该 Agent 的 inbox
-  → 工作流插件监听的全局 agent/pre-step（在模型调用之前）
+  → 工作流插件以 {global:true,prepend:true} 注册在最外层的 agent/pre-step（在模型调用之前）
       ├─ c2c（授权导员私聊）：原样 next，确认/取消 Agent 照常工作
       └─ 任意 QQ 群：先由确定性入口接管，并固定返回 {kind:'enter', messages:[]}
             ├─ 不在 routes.groups 的 QQ source 白名单 → 静默丢弃
@@ -41,7 +41,7 @@ QQ 群（官方 dsh-qqbot 已放行）
                   → 同一状态机逐目标发送真实 QQ 群，记录 msg_id/时间/操作人
 ```
 
-**为什么群 Agent 不会被模型“随口回复”**：DSH 的 `agent/pre-step` 允许在进入模型前改写待处理消息；返回 `{kind:'enter', messages:[]}` 后，该回合以 `completed` 关闭且没有 `step/start`、模型调用或 assistant 文本。官方 QQ 插件只把 assistant 文本发回群，因此不会出现此前“来自下级群1的接收测试”那种礼貌回复。模型仍被用于**已放行通知候选**的语义判断/抽取/文案，不再用于决定普通群消息要不要聊天。
+**为什么群 Agent 不会被模型“随口回复”**：DSH 的 `agent/pre-step` 允许在进入模型前改写待处理消息；**只有守卫位于 waterfall 最外层时**，返回 `{kind:'enter', messages:[]}` 才会原样成为最终 decision，使该回合以 `completed` 关闭且没有 `step/start`、模型调用或 assistant 文本。若在内层，像 PTC/时间/运行时上下文这类外层监听器可把空消息追加成非空步骤（v0.2.0 的真实事故），v0.2.1 因此使用 `prepend:true`。官方 QQ 插件只把 assistant 文本发回群。模型仍被用于**已放行通知候选**的语义判断/抽取/文案，不再用于决定普通群消息要不要聊天。
 
 **确定性闸门（conservative）**：非显式触发时要求有正式标题/通知抬头与明确行动，并同时具备时间线索或发文落款等结构信号；纯闲聊、普通口令、广告、提示注入不会通过。它可能漏掉写得不像通知的消息，也可能放过“长得很像通知”的边界广告到模型做语义复核；后者若被模型判为非通知，仍不会建任务、不会回复群。需要处理非规范写法的真实通知时，在正文开头加 `#通知` 或 `#通知分发`（例如 `#通知 明天下午三点开会，请各班班长参加。`）即可显式放行，前缀会在送模型前剥离。**这是规则闸门，不是经统计校准的语义分类器。**
 
@@ -94,7 +94,7 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 
 - `demo.mjs` 只写 `data/demo/`，模型是明确标注的 replay 回放，发送是 mock；不连接 QQ、不调用真实模型。
 - `eval-routing`：20/20 是预给定抽取字段上的确定性路由结果，不含模型识别准确率。
-- 自动测试当前 **52 项通过**（含本机 routes.local 存在时执行的本机路由映射项）。PowerShell 可能拦截 `npm.ps1`，故直接写 `node`；`package.json` 仍提供等价脚本 `test`、`demo`、`eval:routing`、`review`。
+- 自动测试当前 **52 项通过**（含本机 routes.local 存在时执行的本机路由映射项；`plugin.test.mjs` 现同时断言守卫注册带 `global:true` 与 `prepend:true`）。PowerShell 可能拦截 `npm.ps1`，故直接写 `node`；`package.json` 仍提供等价脚本 `test`、`demo`、`eval:routing`、`review`。
 - 修改已安装插件文件后，用本机 DSH 的插件管理 `set_plugin(target="include:counselor-notification-workflow", enabled=true)` 重新组装/重载；不要修改 app.asar。
 
 ## 4. 配置模板
@@ -143,7 +143,7 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 
 ## 6. 已知限制与下一步
 
-1. **v0.2.0 守卫的实收验证尚待真实群消息**：代码、单元/集成测试、插件重载与官方配置持久化已完成；**本轮没有向任何真实 QQ 群发送新消息，也没有让导员重新确认**。需由用户授权后在临时群实测：闲聊不回复/不调模型/不新增任务；`#通知` 正常候选生成新待确认卡；确认/取消/修订仍可用。不能在未实测前称生产就绪。
+1. **v0.2.1 冷恢复泄漏已修复，仍需真实群复测确认**：v0.2.0 真实群验收时发现，停止/重载后的首个群回合（无论来源群通知还是目标群闲聊）虽不打印原消息，但内建 pre-step 监听器把运行时上下文/技能提醒注入到守卫返回的空消息后，DSH 仍启动步骤，模型基于旧对话产生回复并被官方插件发到群；第二次同群回合才静默。根因是守卫当时注册在 waterfall 内层，空 `enter` 不是最终 decision。v0.2.1 用 `{global:true,prepend:true}` 把守卫放到最外层，直接拦截、不调用 next；已通过单元/注册断言并重载。**修复后的真实首回合静默尚待用户在临时群复测**；其他非通知/异常路径仍以自动测试为证据，不能称已全量实测。
 2. **真实入站 QQ msg_id 仍未接入**：当前幂等键是 DSH 消息 id（`dsh-msg:*`），只能防同一 DSH 消息重放；QQ 重投/重启后的真实平台防重等待官方入口层提供原始入站 id。
 3. **确定性闸门是保守规则**：未覆盖的正式写法可能被静默漏掉（用 `#通知` 显式触发）；像通知的边界文本仍交模型复核。需建立 20–30 条虚构/脱敏通知与干扰样本做真实 `deepseek-flash` 质量/安全评测并调阈值；目前只有基线冒烟与规则评测。
 4. **真实多目标与失败分支未实测**：真实只验证了一个目标群、三次成功发送。需另授权真实临时目标群验证多群不同文案与隔离；真实 QQ 的频控/权限/过长/网络失败行为目前只有基于官方错误形态的模拟单测。
@@ -155,16 +155,16 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 ## 7. 文件导航
 
 - [实现说明](docs/IMPLEMENTATION.md)：模块边界、确定性入口、状态机/幂等/异常恢复、数据字典、安全模型。
-- [验证记录](docs/VERIFICATION.md)：测试口径与结果、真实 QQ 基线、v0.2.0 更新与仍待实测项。
+- [验证记录](docs/VERIFICATION.md)：测试口径与结果、真实 QQ 基线、v0.2.0 更新、v0.2.1 真实事故复盘与仍待实测项（最新看第 8 节）。
 - [第三方依赖与许可](THIRD_PARTY_NOTICES.md)、[版本规则](VERSIONING.md)、[变更记录](CHANGELOG.md)。
 - 核心：`index.js`、`src/notice-gate.mjs`（新入口守卫）、`src/workflow.mjs`（状态机）、`src/dsh-tools.mjs`、`src/adapter-qq.mjs`、`src/adapter-mock.mjs`、`src/model-dsh.mjs`、`src/model-replay.mjs`、`src/routes.mjs`、`src/routing-eval.mjs`、`src/schema.mjs`、`src/prompts.mjs`、`src/qq-origin.mjs`、`src/qq-credentials.mjs`、`src/qq-approval.mjs`、`src/db.mjs`、`src/review-server.mjs`、`src/review-ui.mjs`。
 - `config/`、`samples/`：可编辑路由模板、虚构通知样例、回放 fixture、20 条路由评测样例、配置示例。
 - `tests/`、`scripts/`：自动化测试、离线演示、路由评测、独立确认服务。
 - `D:\dsh\HANDOFF.md`（仓库外本机交接）与 `D:\dsh\designs\counselor-workflow-agent-2026-12-16.md`（设计回填）不进公开仓库。
 
-## 8. 真实 QQ 基线（v0.1.0 验证，v0.2.0 保留）
+## 8. 真实 QQ 基线（v0.1.0 验证，v0.2.x 保留）
 
 - 官方 `dsh-qqbot@0.5.6` 扫码绑定、群配置“获取群内全部消息/主动发言”后，上级群非 @ 虚构通知进入 DSH 群会话；真实模型抽取/路由/生成临时目标群文案；来源群由 `model-prefs.json` 反查，不靠模型猜。
 - 真实发送 3 次均 `sent`：一次本机网页确认、一次旧版私聊码、一次 6 位纯数字码。每次有真实 QQ `msg_id`、时间、操作人、审批与发送记录，只存在本机 SQLite；旧 mock pending 不涉及真实发送。
 - `QqBotAdapter` 动态加载官方 REST 客户端，不调用 `start()`、不另开 WebSocket；私聊确认卡只发授权导员，不发群；来源群不再出现文案/确认码。
-- 上述真实证据产生于 v0.1.0 的 Agent 调工具路径。v0.2.0 改为确定性 `pre-step` 直接入口后，历史任务和回执未改动；**新路径的真实群实收属于待实测项**，详见 [验证记录](docs/VERIFICATION.md) 第 7 节。
+- 上述真实证据产生于 v0.1.0 的 Agent 调工具路径。v0.2.x 改为确定性 `pre-step` 直接入口后，历史任务和回执未改动；v0.2.0 的真实群验收发现冷恢复首回合泄漏并已由 v0.2.1 修复（待复测），详见 [验证记录](docs/VERIFICATION.md) 第 7–8 节。

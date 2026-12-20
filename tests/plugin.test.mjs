@@ -145,6 +145,7 @@ test('DSH 插件注册八个工具且私聊确认工具拒绝非私聊来源；�
   try {
     assert.equal(preStepHandlers.length, 1, '必须注册一个全局 agent/pre-step 确定性入口守卫');
     assert.equal(preStepHandlers[0].options?.global, true);
+    assert.equal(preStepHandlers[0].options?.prepend, true, '守卫必须 prepend 到最外层，防止其他 pre-step 监听器给空消息追加上下文后仍触发模型');
     assert.equal(typeof preStepHandlers[0].handler, 'function');
     assert.deepEqual(registered.map((t) => t.name).sort(), [...NOTIFY_TOOL_NAMES].sort());
     for (const def of registered) {
