@@ -184,16 +184,20 @@ test('混合路由：mock 目标走模拟，真实目标走 QQ；不把含真实
   } finally { workflow.close(); qq.close(); removeTempDir(dir); }
 });
 
-test('本机真实测试路由（routes.local.json 已忽略）映射到真实目标群；公开仓库只提交模拟模板', { skip: !existsSync(join(ROOT, 'config', 'routes.local.json')) }, () => {
+test('本机真实测试路由（routes.local.json 已忽略）映射到一个或多个真实目标群；公开仓库只提交模拟模板', { skip: !existsSync(join(ROOT, 'config', 'routes.local.json')) }, () => {
   const routes = normalizeRoutes(JSON.parse(readFileSync(join(ROOT, 'config', 'routes.local.json'), 'utf8')));
   const sample = ReplayModel.fromFile(FIXTURE_FILE).cases[0].extraction;
   const candidates = routeNotice(sample, readText(NOTICE_FILE), routes).filter((c) => c.suggested);
-  assert.equal(candidates.length, 1);
-  const target = routes.groups.find((g) => g.id === candidates[0].groupId);
-  assert.equal(target.adapter, 'qq');
-  assert.equal(target.kind, 'target');
-  assert.equal(target.proactiveAllowed, true);
-  assert.equal(routes.groups.some((g) => g.kind === 'source' && g.channelId !== target.channelId), true);
+  // 本机测试路由可随用户新增临时目标群扩展（例如多目标验收），这里只验证所有命中的真实目标均安全配置。
+  assert.ok(candidates.length >= 1, '本机真实路由应至少命中一个真实目标群');
+  for (const candidate of candidates) {
+    const target = routes.groups.find((g) => g.id === candidate.groupId);
+    assert.equal(target.adapter, 'qq');
+    assert.equal(target.kind, 'target');
+    assert.equal(target.proactiveAllowed, true);
+    assert.equal(routes.groups.some((g) => g.kind === 'source' && g.channelId !== target.channelId), true);
+  }
+  assert.equal(new Set(candidates.map((c) => c.groupId)).size, candidates.length);
   const publicRoutes = normalizeRoutes(JSON.parse(readFileSync(join(ROOT, 'config', 'routes.json'), 'utf8')));
   assert.equal(publicRoutes.groups.every((g) => g.adapter === 'mock' && g.channelId.startsWith('mock:')), true);
 });

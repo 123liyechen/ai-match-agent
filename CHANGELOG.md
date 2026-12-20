@@ -2,6 +2,14 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## v0.3.2 — 2026-12-20
+
+仅测试兼容性与本机多目标配置，无运行时逻辑变化。
+
+- 本机经用户授权，通过官方 QQ 机器人设置页的群聊白名单配对码，把新建的“下级群2”“下级群3”各自加入官方群白名单；设置页保存并显示群白名单 4 项（原上级群1、下级群1 + 两个新群），配对完成后临时码失效。
+- 本机被忽略的 `config/routes.local.json` 新增两个 QQ 目标群（`qq-target-lower-2`/`qq-target-lower-3`，`proactiveAllowed:true`，`maxChars:600`），并将临时规则 `r-qq-temp-notice` 的 targets 扩展为三个临时目标。真实 OpenID 只在本机配置，不提交。
+- 调整仅在本地 `routes.local.json` 存在时运行的真实路由测试：现在允许一个通知命中一个或多个真实目标，逐个验证其 `adapter=qq/kind=target/proactiveAllowed=true` 且不是来源群；公开仓库仍只含 mock 模板。全量 60 项通过。
+
 ## v0.3.1 — 2026-12-20
 
 仅记录真实验收结果与同步文档，无运行时代码变化。
