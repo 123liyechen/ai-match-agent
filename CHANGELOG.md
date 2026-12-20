@@ -2,6 +2,17 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## v0.3.1 — 2026-12-20
+
+仅记录真实验收结果与同步文档，无运行时代码变化。
+
+### 已真实验收
+
+- v0.3.0 导员本人私聊定向群发正常路径经用户在授权导员 QQ 私聊实测通过：c2c Agent 先调 `notify_routes`，再以 `notify_prepare_direct({message_text,target_groups:["下级群1"]})` 制作任务；`message_text` 只含导员原文，不含指令前缀。
+- 真实日志：`prepared_direct`（`model:"counselor-direct"`, `simulated:false`, targets=1）→ `approval_prompt_sent` → 用户本人私聊明确回复“确认发送 六位码” → `confirmed`（actor 导员，source qq-private-chat）→ `send_attempt_started` → `send_succeeded` → `dispatch_finished`。
+- 只读核对新任务：`taskKind=counselor-direct`、`model.kind=counselor-direct`、目标为配置的唯一真实目标群、`copyOrigin=counselor-original`、原文逐字等于导员私聊指令中的正文且无“来源：”行、43/600字；`send_log` 有真实 msg_id、`status=sent`、operator=导员。当前真实台账 qq sent=**5**（4 上级通知 + 1 导员定向）、qq cancelled=1、mock pending=2；`send_log` 5 条 sent。
+- 说明：只验证了导员定向正常路径；定向取消/修订/多目标/超长拒绝等仍只由自动测试覆盖，真实入站 QQ 原始 msg_id 幂等、大规模实时模型评测与真实失败分支仍未验收。
+
 ## v0.3.0 — 2026-12-20
 
 向后兼容新增：**导员本人私聊定向群发**。导员在授权 QQ 私聊给出要发的原文并明确目标群，由工作流创建原文锁定、经导员本人确认后发送的定向任务。

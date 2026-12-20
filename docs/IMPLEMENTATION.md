@@ -1,6 +1,6 @@
 # 实现说明
 
-对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.3.0**，更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
+对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.3.1**（v0.3.0 功能 + 真实验收记录），更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 1. 边界与取舍
 
@@ -149,7 +149,7 @@ WAL、foreign_keys=ON、busy_timeout=8000，建表幂等；不依赖外部 SQLit
 - **回环确认台**：仅 127.0.0.1；无 JS/外部资源；CSP default-src none/style inline、frame-ancestors none、nosniff、no-referrer、no-store；所有动态文本转义；令牌高熵存哈希且轮换；表单限长/保存校验/版本一致性；无日志泄漏。因手机不可访问，真实流程已改用官方 SDK 私聊确认卡；网页保留为电脑备用与离线演示。
 - **日志**：工作流 JSONL 只事件/ID/状态/错误分类；入口忽略日志只 reason/信号布尔/路由 id，非源群只哈希。数据库原文/文案是本机追溯必需；不写公开文档/仓库。
 - **测试**：`tests/core.test.mjs` 状态机/模拟错误/恢复/路由/台账；`tests/plugin.test.mjs` 工具注册/私聊拒绝/真模型适配 fake LLM/守卫注册 `global:true,prepend:true`；`tests/ingress.test.mjs` 信封解析、规则正例/干扰、白名单/空回合/无模型/异常隔离/私聊放行、真实 WorkflowService 集成与同 DSH id 幂等；`tests/direct.test.mjs` 导员定向；`tests/qq-adapter.test.mjs` 官方 SDK 形状/错误分类/凭据只读/私聊确认状态机；`tests/review-server.test.mjs` 回环 HTTP/编辑/重试/XSS。运行 `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`；v0.3.0 为 **60 项通过**。真实本机路由项仅在 ignored `routes.local.json` 存在时运行，公开 clone 自动 skip。
-- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线；v0.2.0 首次真实群验收暴露内层守卫被外层上下文注入绕过，v0.2.1 修复为 prepend 最外层并经用户复测成功（群闲聊静默；新通知仅私聊确认后真实发送，成为第 4 次真实成功回执）。v0.3.0 导员定向路径目前只有自动测试与重载证据，**真实私聊指令→确认卡→目标群发送尚待用户现场验收**。确定性路由20/20只评给定抽取，不冒充实时模型准确率。
+- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线；v0.2.0 首次真实群验收暴露内层守卫被外层上下文注入绕过，v0.2.1 修复为 prepend 最外层并经用户复测成功（群闲聊静默；新通知仅私聊确认后真实发送，成为第 4 次真实成功回执）。v0.3.0 导员定向正常路径经 v0.3.1 验收通过：真实 c2c Agent 调新工具→定向确认卡→本人明确确认→原文逐字发送成功，成为第 5 次真实成功回执；定向取消/修订/多目标/超长拒绝与真实失败分支尚未真实验收。确定性路由20/20只评给定抽取，不冒充实时模型准确率。
 
 ## 9. v0.3.0 导员本人私聊定向群发
 
@@ -170,4 +170,4 @@ WAL、foreign_keys=ON、busy_timeout=8000，建表幂等；不依赖外部 SQLit
 
 - `notify_prepare_direct({message_text,target_groups})` 是第九个工具；只读错误/状态工具不发送，仍没有模型可直接调用的 `notify_confirm/send/retry`，`notify_prepare` 不发送。工具描述明确仅用于导员自拟原文，并要求 `message_text` 只放正文、不要包含“发到某群”的指令；如模型抽取错/漏了原文或目标，确认卡就是人工纠错点，不确认不会发送。
 - `tests/direct.test.mjs` 8 项：原文/目标锁定且不调模型/不追加来源；目标别名解析与未知/歧义/来源/未授权拒绝；空正文/超长/缺适配器拒绝；私聊卡内容/确认前零发送/确认后逐字发送/重复确认不重发；私聊取消零发送/修订只发新原文/新增目标沿用原文且不调模型；新工具仅授权 c2c 且不直接发送/无回环链接返回；工具参数校验；模拟路由/私聊卡失败仍 pending 零发送。合计 60 项通过。
-- 尚未真实验收：v0.3.0 重载后由导员在真实 QQ 私聊说一条“发到××群：正文”，看 c2c Agent 是否正确调用新工具并回定向确认卡、正文是否逐字等于原文、确认前目标群静默、导员本人确认后真实发送并留回执。未验证前只能写“自动测试通过、已重载待实测”，不能称新功能已完成真实闭环或已支持多真实目标。
+- 真实验收（v0.3.1 记录）：授权导员真实私聊给出明确目标“下级群1”和虚构正文，c2c Agent 先 `notify_routes` 再调用 `notify_prepare_direct`，参数仅含原文与目标；`prepared_direct`→`approval_prompt_sent`→用户本人明确回“确认发送 六位码”→`confirmed/qq-private-chat`→`send_succeeded`。SQLite 中定向任务原文与导员提供正文逐字一致、无来源行、43/600字，真实回执 operator=导员；详见 VERIFICATION 第10节。仍只自动测试未实证：定向取消零发送、修订新卡/旧版本失效、多目标发送/隔离、超长拒绝、真实失败恢复；不可称真实多目标已支持验收。

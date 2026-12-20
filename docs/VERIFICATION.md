@@ -1,6 +1,6 @@
 # 验证记录
 
-日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，第 7 节是 v0.2.0 自动测试，第 8 节是 v0.2.1 真实事故与修复，**最新 v0.2.1 真实复测通过、v0.3.0 导员定向群发的自动测试与待实测边界见第 9 节**。
+日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，第 7 节是 v0.2.0 自动测试，第 8 节是 v0.2.1 真实事故与修复，第 9 节是 v0.2.1 复测通过及 v0.3.0 自动测试，**最新 v0.3.0 导员定向正常路径真实验收通过见第 10 节**。
 
 ## 1. 自动化测试
 
@@ -164,3 +164,10 @@ node scripts/eval-routing.mjs
 - 实现：第九个工具 `notify_prepare_direct({message_text,target_groups})` 仅授权导员 c2c 可执行；`WorkflowService.prepareCounselorDirect` 使用当前路由 target 白名单，按群全名/简称/括号别名/id 确定性解析，未知/歧义/来源群/未授权主动发言拒绝；正文只规范换行/trim 后逐字锁定，不调用工作流抽取/文案模型、不追加来源行，超群 `maxChars` 直接拒绝不让模型压缩；真实 pending 只私聊回“导员定向群发待本人确认”卡（完整原文/目标群/字数/确认取消口令），不直接发送。导员本人确认码后沿用 `confirmFromPrivateChat`/幂等/发送日志；私聊取消零发送；修订定向任务不调用模型并精确锁定新原文，旧版本失效。
 - 自动验证：`node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs` 实际 **60 项通过，0 失败**（原 52 + `tests/direct.test.mjs` 8；`plugin.test.mjs` 更新为九工具并断言新工具非授权 c2c 拒绝）。覆盖原文逐字/无来源行/无模型调用、别名解析与拒绝、超长/空正文/缺适配器、卡片/确认前零发送/确认后逐字发到唯一指定 fake adapter/重复确认不重发、取消/修订只发新版/新增群沿用原文、工具授权与模拟路由/私聊卡失败零发送。测试用虚构适配器/OpenID/群标识。
 - **未验证**：尚未在真实 QQ 私聊以 v0.3.0 发一条“发到各班班长群：……”触发 c2c Agent 调新工具，未做真实定向群发；不能把上述自动测试说成现场验收。下一步按 README/HANDOFF 的私聊指令复测：确认卡正文逐字与导员原文一致+确认前目标群无消息+导员本人确认后仅指定目标群收到并记回执；真实多条 pending 要带码、修订/取消后旧卡失效也需复测。此前 v0.2.1 的真实成功仅覆盖上级通知→确认→发送，不覆盖导员定向。真实入站 msg_id 幂等、20–30 条实时模型评测及真实多目标/失败分支仍待做。
+
+## 10. v0.3.1 真实验收记录：导员本人私聊定向群发正常路径通过（2026-12-20）
+
+- 用户反馈 v0.3.0 导员定向功能“完成了”。只读核对授权导员 c2c 会话 `.zstd`（不输出真实标识）与工作流日志/SQLite：用户在真实私聊里给出了明确目标“下级群1”和一段虚构短会提醒正文。c2c Agent 先调 `notify_routes {}`，随后正确调用新工具 `notify_prepare_direct`，参数 `target_groups:["下级群1"]`，`message_text` 只包含导员要求发的正文（不含“请把下面这条消息发到……”指令，也不含助手解释）。
+- 实际事件：UTC 11:16:18.319 新任务创建；`prepared_direct`（taskKind 快照 `counselor-direct`、model `counselor-direct`、simulated false、targets 1）→ 11:16:19 `approval_prompt_sent`（机器人向授权私聊发真实定向确认卡）。Agent 第一次收到用户单独发确认码时没有替用户确认，而是要求明确说“确认发送 六位码”；随后用户本人发送“确认发送 六位码”，c2c Agent 调 `notify_private_confirm` → 11:16:44 `confirmed`（actor 导员、approval source `qq-private-chat`）→ `send_attempt_started` → 11:16:45 `send_succeeded` → `dispatch_finished`。无群内群发回复。
+- 只读 SQLite 核对新任务：`taskKind=counselor-direct`、`model.kind=counselor-direct`、`status=sent`、目标唯一为真实配置的“下级群1（各班班长群）”（adapter qq，maxChars 600），delivery `copyOrigin=counselor-original`，`text` 与导员给出的正文逐字相同（仅规范换行），没有“来源：”来源行，43/600 字；批准记录 `approved/actor=导员/source=qq-private-chat`；send_log 有真实 msg_id、operator=导员、status=sent。当前 tasks：qq sent=**5**（原4 + 本次定向1）、qq cancelled=1、mock pending=2；`send_log` 5 条 sent。
+- **结论**：导员本人私聊→c2c Agent→定向确认卡→本人明确确认→真实目标群发送的正常路径已真实验收通过。仍未真实验收：定向取消零发送、定向修订新卡/旧版本失效、多目标原文群发与隔离、超长拒绝、真实失败恢复；这些有自动测试但不可称现场通过。真实入站 QQ 原始 msg_id 幂等、20–30 条实时模型/安全评测、真实平台失败分支仍未完成。本版仅更新验收记录/文档与版本号，没有运行时逻辑改动。
