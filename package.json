@@ -1,6 +1,6 @@
 {
   "name": "@counselor/notification-workflow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "辅导员工作流智能体：带人工确认、幂等发送与 SQLite 台账的通知分发工作流",

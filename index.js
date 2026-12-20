@@ -10,6 +10,7 @@ import { describeQqCredentials, readQqCounselorOpenIds, readQqCredentials } from
 import { formatPrivateApproval } from './src/qq-approval.mjs';
 import { startReviewServer } from './src/review-server.mjs';
 import { loadRoutes } from './src/routes.mjs';
+import { createQqGroupIngressGuard } from './src/notice-gate.mjs';
 import { WorkflowService } from './src/workflow.mjs';
 import { sha256 } from './src/util.mjs';
 
@@ -83,7 +84,13 @@ export async function apply(ctx, config = {}) {
       return sent;
     },
   };
+  const ingress = createQqGroupIngressGuard({ service, runtime, logger });
+  runtime.ingress = ingress;
   try {
+    if (typeof ctx.on !== 'function') throw new Error('counselor-workflow: DSH ctx.on 不可用，无法注册 QQ 群确定性入口守卫');
+    // 在白名单源群里，普通群消息不再交给群聊 Agent/LLM：先由确定性入口决定是否进入工作流；
+    // 所有 QQ 群回合都返回空 enter，不产生可被官方插件发回群里的话术。
+    ctx.on('agent/pre-step', ingress.handle, { global: true });
     registerNotifyTools(ctx, { service, runtime });
   } catch (error) {
     service.close();
@@ -123,5 +130,6 @@ export async function apply(ctx, config = {}) {
     qqConfigured: describeQqCredentials().configured,
     counselorPrivateTargetConfigured: Boolean(runtime.getCounselorOpenId()),
     reviewServer: Boolean(runtime.handle), requestedPort: config.reviewPort ?? 43110,
+    qqGroupIngress: 'deterministic-empty-turn',
   });
 }

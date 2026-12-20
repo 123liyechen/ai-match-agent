@@ -126,6 +126,7 @@ test('DSH 插件注册八个工具且私聊确认工具拒绝非私聊来源；�
   const registered = [];
   const disposers = [];
   const infoLogs = [];
+  const preStepHandlers = [];
   const ctx = {
     get(key) {
       if (key === 'tools') return { register(def) { registered.push(def); return () => {}; } };
@@ -133,11 +134,18 @@ test('DSH 插件注册八个工具且私聊确认工具拒绝非私聊来源；�
       if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) };
       return undefined;
     },
+    on(event, handler, options) {
+      if (event === 'agent/pre-step') preStepHandlers.push({ handler, options });
+      return () => {};
+    },
     effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); },
     logger: { info: (m) => infoLogs.push(m), warn: (m) => infoLogs.push(m) },
   };
   await apply(ctx, { dataDir: dir, routesFile: join(ROOT, 'config', 'routes.mock.json'), startReviewServer: false, operator: '测试导员', adapter: 'mock' });
   try {
+    assert.equal(preStepHandlers.length, 1, '必须注册一个全局 agent/pre-step 确定性入口守卫');
+    assert.equal(preStepHandlers[0].options?.global, true);
+    assert.equal(typeof preStepHandlers[0].handler, 'function');
     assert.deepEqual(registered.map((t) => t.name).sort(), [...NOTIFY_TOOL_NAMES].sort());
     for (const def of registered) {
       assert.ok(NOTIFY_TOOL_NAMES.includes(def.name));

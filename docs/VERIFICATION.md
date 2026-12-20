@@ -1,6 +1,6 @@
 # 验证记录
 
-日期：2026-12-19（本机 Windows，时区 Asia/Shanghai）。范围是模拟通知、虚构群和模拟发送；未使用真实学生资料。
+日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节是 v0.1.0 真实 QQ 基线，**最新 v0.2.0 的验证与未验证边界见第 7 节**。
 
 ## 1. 自动化测试
 
@@ -99,3 +99,25 @@ node scripts/eval-routing.mjs
 - 公开仓库脱敏检查：`config/routes.json`、`config/routes.mock.json` 只含虚构 `mock:`；真实 OpenID 只在被 `.gitignore` 排除的 `config/routes.local.json` 与本机运行数据。测试中的来源/目标/导员标识均为明显虚构值。
 
 仍未验证/未完成：官方群访问范围尚未从“所有人”收紧到两个临时群的严格白名单；非通知在 QQ 群内真正的静默过滤仍依赖 Agent 行为，需要确定性的接入层过滤；真实多目标群、真实频控/断线/超长错误、私聊修改文案后重新确认的实时链路尚未实测；实时模型大规模准确率与周报工作流未实现。**真实发送仍未达到生产可交付状态，只在用户授权的两个临时群验证。**
+
+## 7. v0.2.0 实现更新：确定性群入口与访问白名单（2026-12-20）
+
+本节是当前最新验证口径；与第 6 节末尾“群范围仍开放/静默仍靠模型”的旧待办冲突时，以本节为准。
+
+### 7.1 已在本机核对/完成
+
+- **交接与基线核对**：仓库起点 `main`/`v0.1.0` 为 `54b42b6`，工作树干净且与 `origin/main` 同步；health 返回 `ok:true,simulated:false,mode:"mock+qq"`；本机 SQLite 仍是 3 条真实 `sent` 任务+3 条真实成功 `send_log`，旧 mock pending 未触碰；本轮未产生任何新的真实 QQ 群发送、未确认/重试历史任务。
+- **官方 QQ 群访问白名单（P0-1）**：用官方 `@tencent-connect/dsh-qqbot@0.5.6` 自身 `lib/setup/persist.js` 的 `updateProfileConfig` 事务写入本机 desktop profile。读回核对：`c2cMode=allowlist` 且导员 c2c 名单数 1；`groupMode=allowlist`、`groupAllow` 数 2 且集合精确等于 `routes.local.json` 的两个授权临时群（未在输出中打印 OpenID）；`commandMode=disabled`。写入后插件经 HMR 重载；运行中的 `include:im-qqbot` 和 `include:counselor-notification-workflow` 均为 `fiberPhase:"active"`。官方 QQ 插件/RPC 配置未修改代码，本机凭据未读出到日志/聊天。
+- **确定性入口守卫（P0-2）**：`index.js` 在 Host 根上下文注册全局 `agent/pre-step`。`src/notice-gate.mjs` 对 QQ 群来源只做确定性解析/闸门；任何群回合都返回 `{kind:'enter',messages:[]}`、不调用 next/模型，直接 `service.prepare` 仅用于规则放行的正式通知候选或 `#通知` 显式触发；通过后新任务才走既有真实私聊确认。非 QQ 源群/闲聊/格式异常/缺少稳定 DSH 消息 id 都在模型前忽略；私聊/未知会话原样 next。实现依据为安装版 DSH `0.3.0-rc.4` 的 `agent/pre-step` 契约：空 enter 首步以 completed 结束且无 step/start/模型调用；官方 QQ 插件仅在 assistant 文本或异常失败时发群消息，因此正常忽略不会触发它的 blocked 失败提示。
+- **自动化测试**：`node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs` 实际 **52 项通过，0 失败**（v0.1.0 为 42 项；新增 `tests/ingress.test.mjs` 10 项，`tests/plugin.test.mjs` 增加守卫注册/global 选项断言）。入口测试覆盖：官方信封当前消息解析/历史拒绝；正式样例通过而闲聊、接收测试、广告、普通口令、提示注入被拒；`#通知` 剥离前缀；源群通知直接 prepare→私聊确认调用→返回空 enter；闲聊/目标群/格式错误不调模型/不 prepare/不通知/不 next；模型拒绝、重复、模拟、私聊失败、模型异常都不回落群回复；来源映射异常 fail-closed；c2c 原样放行；真实 WorkflowService+回放模型+mock adapter 集成与同 DSH 消息 id 重复不重抽。测试标识均为明显虚构值。
+- **运行中的项目插件**：重新组装后 `plugin_disposed → review_server_started → plugin_ready` 新日志出现 `qqGroupIngress:"deterministic-empty-turn"`，health 仍正常 `mock+qq`。检查运行数据无新增真实发送。
+- **文档**：README、实现说明、第三方说明、CHANGELOG 与版本号同步为 v0.2.0；真实名单/凭据/msg_id/DB 仍未写入仓库。
+
+### 7.2 v0.2.0 未验证 / 下一步实测（不声称已完成）
+
+- **没有新的真实 QQ 群入站/发送实测**：本轮只在本机配置/重载/自动测试与运行数据只读核对，没有让用户发新群消息、没有替用户确认发送、没有发测试群消息。因此“真实 QQ 群里新闲聊确实无模型调用且无任何气泡；新通知仍能私聊到导员并确认发送”必须在临时群由用户配合实测后才可标记现场验收。
+- **真实在线 WS 的持续在线状态**：官方插件配置写入后 fiber active、health 正常；本轮未发真实消息验证官方连接消息收发的端到端握手，不能把 active 当成已验证新消息送达。
+- **真实入站 QQ msg_id 幂等**：当前只用 DSH `UserMessage.id` 生成 `dsh-msg:*`，不是平台原 msg_id；官方插件 0.5.6 未把原 msg_id 暴露在 `agent/pre-step` 的用户消息中。真实重投/重启后防重待接入层扩展。
+- **规则闸门质量**：自动测试是给定规则样例，不是真实模型统计评测；未覆盖的正式写法可能被漏掉（可 `#通知` 显式触发），像通知的边界广告可能交模型复核。尚未做 20–30 条脱敏/虚构样本的实时模型抽取/路由/安全评测。
+- **真实多目标/失败分支/私聊修订取消**：仍只有单真实目标群的三次成功发送基线；真实多群不同文案与隔离、频控/权限/过长/断网/重启、私聊取消零发送、修订后旧码失效重发新卡、重复确认不重发均未新实测；相关行为仍由既有模拟/单元测试覆盖。
+- 周报/其他工作流、图片/附件/语音自动识别、多导员公网部署均未实现；比赛提交前仍需脱敏和 demo 脚本打磨。真实 QQ 仍只允许用户授权的临时群，且每次真实发送必须由导员本人确认。

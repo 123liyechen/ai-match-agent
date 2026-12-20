@@ -2,6 +2,37 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## v0.2.0 — 2026-12-20
+
+向后兼容新增：把真实 QQ 群的自动入口从“群 Agent 自由决定是否调工具/回复”改为确定性入口守卫，并完成本机官方 QQ 插件群访问白名单加固。
+
+### 新增
+
+- `src/notice-gate.mjs`：只读解析官方 dsh-qqbot 群消息信封，只允许当前路由中 `kind=source` 且 `adapter=qq` 的精确来源；确定性通知候选规则（正式标题/抬头、行动、时间、落款/受众信号）与显式 `#通知` / `#通知分发` 触发；不记录正文。
+- `index.js` 注册全局 DSH `agent/pre-step`：所有 QQ 群回合先由守卫处理并返回空 `enter`，不进入群模型且不产生可发回群的 assistant 文本；通过闸门的正式通知候选直接调用同一 `WorkflowService.prepare`，新真实 pending 才私聊导员；c2c 导员确认/取消会话原样放行。模型/私聊失败只记分类日志，不回退成群回复。
+- 自动入口以官方群会话映射和路由自动归属来源；以 `dsh-msg:<DSH UserMessage.id>` 作同 DSH 消息重放的幂等键。
+- `tests/ingress.test.mjs` 10 项：信封解析、规则正负例、显式触发、来源隔离、空回合无 next、无模型/无任务/无通知、异常隔离、fail-closed、私聊放行、WorkflowService 集成与重复 DSH 消息不重抽。
+- 本机官方插件配置（不入库）：群访问改为两个授权临时群的 `groupAllow` 白名单，`commandMode=disabled`，保留导员 c2c 白名单与 `requireMention=false`。
+
+### 修改
+
+- 插件 `plugin_ready` 日志增加 `qqGroupIngress:"deterministic-empty-turn"`，便于确认重载后的运行版本。
+- README、docs/IMPLEMENTATION、docs/VERIFICATION、THIRD_PARTY_NOTICES 同步当前真实 QQ 状态；清除“仅 mock/未接真实 QQ”等过期表述。
+- 版本从 `0.1.0` 升至 `0.2.0`；Git 发布标签保持 `v0.2.0`。
+
+### 验证
+
+- `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`：**52 项通过，0 失败**（本机有 ignored `routes.local.json` 时包含真实路由映射检查；公开 clone 自动跳过）。
+- `node scripts/eval-routing.mjs`：20/20，仍只评预给定抽取字段上的确定性路由，不是实时模型准确率。
+- 本机重载后 health `ok:true, simulated:false, mode:"mock+qq"`；历史真实台账未改动，本轮无新真实 QQ 发送。
+
+### 已知边界 / 尚未实测
+
+- 新入口未用新的真实 QQ 群消息现场验证；需用户在授权临时群配合实测闲聊静默与新通知私聊确认。
+- `dsh-msg:*` 不是 QQ 平台原始入站 msg_id，真实入站幂等仍待官方入口层暴露原消息 id。
+- 规则闸门是保守启发式，可能漏掉非规范正式通知（可显式 `#通知`），边界广告可能交模型复核；尚无 20–30 条实时模型质量/安全评测。
+- 真实多目标、真实失败恢复、私聊取消/修订重确认仍未实测；周报/催办等仍不在本轮范围。
+
 ## v0.1.0 — 2026-12-20
 
 首个入库的可回滚基线：辅导员工作流智能体第一版“通知与群消息分发”。

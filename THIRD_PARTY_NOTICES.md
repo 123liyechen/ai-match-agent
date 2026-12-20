@@ -1,12 +1,12 @@
 # 第三方依赖、参考与许可说明
 
-更新日期：2026-12-19
+更新日期：2026-12-20（v0.2.0）
 
 ## 1. 本项目自己实现的部分
 
 `@counselor/notification-workflow` 的工作流服务、模型提示词与 JSON 校验、确定性路由、SQLite 状态机、幂等发送/重试/中断恢复、模拟适配器、本地确认卡片、DSH Host 插件、测试和全部中文文档均为本次原创实现，采用 MIT License（见 [LICENSE](LICENSE)）。
 
-本项目**没有复制、打包或修改** `@tencent-connect/dsh-qqbot`、`zaofan-make/dsh-qqbot`、AstrBot、NoneBot、NapCat、Lagrange、OneBot 或任何 QQ 协议实现的源代码。`zaofan-make/dsh-qqbot` 的克隆在本轮未完成，最终交付不包含其代码。
+本项目**没有复制、打包或修改** `@tencent-connect/dsh-qqbot`、`zaofan-make/dsh-qqbot`、AstrBot、NoneBot、NapCat、Lagrange、OneBot 或任何 QQ 协议实现的源代码。`zaofan-make/dsh-qqbot` 的克隆未完成，最终交付不包含其代码。第 3 节保留了初版只读调研的历史；真实依赖关系以第 6、7 节为准。v0.2.0 的入口守卫只监听 DSH 公开的 `agent/pre-step` 事件并调用本项目自身服务，没有修改官方插件/SDK 文件。
 
 ## 2. 运行时依赖
 
@@ -47,3 +47,9 @@
 - 官方 `@tencent-connect/dsh-qqbot@0.5.6` 已由用户安装并绑定到本机 DSH profile（MIT）。本项目不打包其代码，只通过 DSH 工具/会话及官方插件已保存的配置协作。
 - 真实 `QqBotAdapter` 在运行时从当前 profile 动态加载官方 `@tencent-connect/qqbot-nodejs@1.1.0`（MIT）的 `QQBot` 做官方 REST 发送；不修改、不复制 SDK，不启用第二 WebSocket。第三方包及凭据不随仓库提交，后续分发安装时按其 LICENSE 保留声明。
 - 本项目仍未使用 `zaofan-make/dsh-qqbot`、AstrBot、NoneBot、NapCat、Lagrange、OneBot 等代码或协议。真实群 OpenID、导员 OpenID、AppID/AppSecret、运行日志和消息回执均不属于仓库内容。
+
+## 7. v0.2.0 确定性入口与访问白名单（2026-12-20）
+
+- 使用安装版 DSH `0.3.0-rc.4` 的 Host 事件契约 `agent/pre-step` 在模型前接管 QQ 群回合；这是对公开插件扩展点的使用，没有复制/打包 DSH 源码。
+- 官方 `@tencent-connect/dsh-qqbot@0.5.6` 的访问控制由该插件自身实现；本项目只在本机通过其官方持久化模块保存群/私聊白名单与命令关闭配置，未打补丁、未复制其源码。其 `model-prefs.json` 与 profile 配置仅在本机运行时只读。
+- 官方 `@tencent-connect/qqbot-nodejs@1.1.0` 仍仅用于官方 REST 发送（群文本/导员私聊确认卡），不另起第二 WebSocket。官方插件/SDK 的许可和版权归其作者；它们未随本项目仓库分发，部署时按各自包内 LICENSE 保留。
