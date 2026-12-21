@@ -1,6 +1,6 @@
 # 实现说明
 
-对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.3.3**，更新于 2026-12-20。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
+对应项目：辅导员工作流智能体第一版“通知与群消息分发”。当前版本 **v0.3.3**，文档同步于 2026-12-21。验证结果另见 [VERIFICATION.md](VERIFICATION.md)。本文描述当前代码；v0.1.0 的 mock/真实 QQ 基线历史保留在 [CHANGELOG.md](../CHANGELOG.md)。
 
 ## 1. 边界与取舍
 
@@ -96,7 +96,7 @@
 
 **v0.2.1 必修条件——守卫必须是 waterfall 最外层**：安装版 Cordis `waterfall` 从最先注册的 hook 到最内层依次包装；`ctx.on(..., {prepend:true})` 把监听器放到 hooks 队首。DSH 内建的 ptc/time-context/skill/action 等 pre-step 监听器会包裹内层 `next()` 并追加上下文。如果本守卫在内层只返回空 enter，外层监听器仍可把运行时上下文、技能提醒、工具更新等追加成非空 `messages`，于是 DSH 启动一个**没有原始群消息、只有系统提醒**的步骤，模型基于旧会话历史自由发挥，官方 QQ 插件再把文本发回群。v0.2.0 真实事故正是如此：会话恢复后的首个群回合被注入上下文而泄漏，第二次同群回合无注入则正常空回合。因此 v0.2.1 用 `{global:true,prepend:true}` 注册；守卫不调用 next 即终止整条链，内层所有注入监听器和默认 next 都不会运行。`tests/plugin.test.mjs` 断言 `global` 与 `prepend` 均为 true。以后若增加新的最外层 pre-step 逻辑，必须重新验证空 decision 不被改写，并做真实冷恢复首回合复测。
 
-**v0.3.3 动态置顶——注册一次 prepend 仍不够**：time-context、tool-todo、action-cards 等多个 DSH 内建监听器也使用 `prepend:true`；插件重载/HMR 的加载顺序会变化，后者 unshift 后会重新跑到本守卫前面。v0.3.3 实测曾再次出现空 decision 被追加 time-context/runtime-context 后调用模型的泄漏。`index.js` 现在保存唯一的守卫 disposer；每次收到全局 `agent/inbox/inserted`（输入已落 inbox、早于 wakeDriver/pre-step）和 `agent/status` 变为 `running`（wakeDriver 已启动、早于异步 pre-step 分发）时，先调用旧 disposer，再 `ctx.on('agent/pre-step', ingress.handle,{global:true,prepend:true})` 重新置顶。不修改其他插件的监听器，只保证分发前本项目 handler 在队首；hooks 队列本身是同步的，因此无竞态窗口。`tests/plugin.test.mjs` 以受控 fake ctx 验证初始注册、inserted 后旧注册失效且只剩一个有效守卫、idle 不重排、running 再替换且仍 prepend。该修复已重载，仍需新真实群消息验证。
+**v0.3.3 动态置顶——注册一次 prepend 仍不够**：time-context、tool-todo、action-cards 等多个 DSH 内建监听器也使用 `prepend:true`；插件重载/HMR 的加载顺序会变化，后者 unshift 后会重新跑到本守卫前面。v0.3.3 实测曾再次出现空 decision 被追加 time-context/runtime-context 后调用模型的泄漏。`index.js` 现在保存唯一的守卫 disposer；每次收到全局 `agent/inbox/inserted`（输入已落 inbox、早于 wakeDriver/pre-step）和 `agent/status` 变为 `running`（wakeDriver 已启动、早于异步 pre-step 分发）时，先调用旧 disposer，再 `ctx.on('agent/pre-step', ingress.handle,{global:true,prepend:true})` 重新置顶。不修改其他插件的监听器，只保证分发前本项目 handler 在队首；hooks 队列本身是同步的，因此无竞态窗口。`tests/plugin.test.mjs` 以受控 fake ctx 验证初始注册、inserted 后旧注册失效且只剩一个有效守卫、idle 不重排、running 再替换且仍 prepend。该修复已重载，并已由用户于 2026-12-20 真实复测通过（来源群闲聊被忽略，新通知经本人确认后发送三个目标，来源群会话无模型步骤；见 VERIFICATION 第 12 节）。
 
 ### 4.4 直接 prepare 与幂等
 
@@ -107,7 +107,7 @@
 
 ### 4.5 官方 QQ 群访问配置（本机）
 
-- 本机 `C:\Users\ASUS\.dsh\profiles\desktop\cordis.patch.yml` 由官方 `@tencent-connect/dsh-qqbot` 自身的 `updateProfileConfig` 事务写入：`access.c2cMode=allowlist`、`c2cAllow` 恰为绑定导员；`access.groupMode=allowlist`、`groupAllow` 恰为 `routes.local.json` 的两个授权临时群 `group_openid`；`access.commandMode=disabled`；`requireMention=false` 保留。未打印或记录名单/凭据。
+- 本机 `C:\Users\ASUS\.dsh\profiles\desktop\cordis.patch.yml` 由官方 `@tencent-connect/dsh-qqbot` 自身的 `updateProfileConfig` 事务写入：`access.c2cMode=allowlist`、`c2cAllow` 恰为绑定导员；`access.groupMode=allowlist`、`groupAllow` 恰为 `routes.local.json` 的四个授权临时群 `group_openid`（上级群1 + 下级群1/2/3）；`access.commandMode=disabled`；`requireMention=false` 保留。未打印或记录名单/凭据。
 - 官方插件每次消息用 `manager.accountAccess.currentAccess()` 做群/私聊访问策略；白名单/私聊/命令模式由其自己实现，本项目只写配置不改官方代码。重载后插件 `fiberPhase:"active"`、本项目 health `ok:true, simulated:false, mode:"mock+qq"`。这是纵深防御：即使官方白名单未来被放松，本项目闸门仍只放行本地路由的 QQ 来源。
 - 公开仓库不包含本机 profile 名单；真实运行数据、日志与配置敏感字段均不得入库。
 
@@ -150,8 +150,8 @@ WAL、foreign_keys=ON、busy_timeout=8000，建表幂等；不依赖外部 SQLit
 - **入口安全**：群访问白名单（官方配置）+ 本地来源白名单 + 通知候选规则闸门 + 模型语义复核。非通知不落任务不回复；模型故障/解析异常只记日志不群聊。规则闸门不声称能证明消息真实性；提示词把原文标为不可信数据，输出 schema 严格校验，路由只用本地确定性规则，发送地址来自本地 route，不接受模型给的 OpenID。
 - **回环确认台**：仅 127.0.0.1；无 JS/外部资源；CSP default-src none/style inline、frame-ancestors none、nosniff、no-referrer、no-store；所有动态文本转义；令牌高熵存哈希且轮换；表单限长/保存校验/版本一致性；无日志泄漏。因手机不可访问，真实流程已改用官方 SDK 私聊确认卡；网页保留为电脑备用与离线演示。
 - **日志**：工作流 JSONL 只事件/ID/状态/错误分类；入口忽略日志只 reason/信号布尔/路由 id，非源群只哈希。数据库原文/文案是本机追溯必需；不写公开文档/仓库。
-- **测试**：`tests/core.test.mjs` 状态机/模拟错误/恢复/路由/台账；`tests/plugin.test.mjs` 工具注册/私聊拒绝/真模型适配 fake LLM/守卫注册 `global:true,prepend:true`；`tests/ingress.test.mjs` 信封解析、规则正例/干扰、白名单/空回合/无模型/异常隔离/私聊放行、真实 WorkflowService 集成与同 DSH id 幂等；`tests/direct.test.mjs` 导员定向；`tests/qq-adapter.test.mjs` 官方 SDK 形状/错误分类/凭据只读/私聊确认状态机；`tests/review-server.test.mjs` 回环 HTTP/编辑/重试/XSS。运行 `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`；v0.3.0 为 **60 项通过**。真实本机路由项仅在 ignored `routes.local.json` 存在时运行，公开 clone 自动 skip。
-- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线；v0.2.0 首次真实群验收暴露内层守卫被外层上下文注入绕过，v0.2.1 修复为 prepend 最外层并经用户复测成功（群闲聊静默；新通知仅私聊确认后真实发送，成为第 4 次真实成功回执）。v0.3.0 导员定向正常路径经 v0.3.1 验收通过：真实 c2c Agent 调新工具→定向确认卡→本人明确确认→原文逐字发送成功，成为第 5 次真实成功回执；定向取消/修订/多目标/超长拒绝与真实失败分支尚未真实验收。确定性路由20/20只评给定抽取，不冒充实时模型准确率。
+- **测试**：`tests/core.test.mjs` 状态机/模拟错误/恢复/路由/台账；`tests/plugin.test.mjs` 工具注册/私聊拒绝/真模型适配 fake LLM/守卫注册 `global:true,prepend:true`；`tests/ingress.test.mjs` 信封解析、规则正例/干扰、白名单/空回合/无模型/异常隔离/私聊放行、真实 WorkflowService 集成与同 DSH id 幂等；`tests/direct.test.mjs` 导员定向；`tests/qq-adapter.test.mjs` 官方 SDK 形状/错误分类/凭据只读/私聊确认状态机；`tests/review-server.test.mjs` 回环 HTTP/编辑/重试/XSS。运行 `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`；当前为 **60 项通过**（v0.3.0 起）。真实本机路由项仅在 ignored `routes.local.json` 存在时运行，公开 clone 自动 skip。
+- **真实性口径**：v0.1.0 的真实 QQ 发送/私聊确认是基线；v0.2.0 首次真实群验收暴露内层守卫被外层上下文注入绕过，v0.2.1 修复为 prepend 最外层并经用户复测成功（群闲聊静默；新通知仅私聊确认后真实发送，成为第 4 个真实 sent 任务）。v0.3.0 导员定向正常路径经 v0.3.1 验收通过：真实 c2c Agent 调新工具→定向确认卡→本人明确确认→原文逐字发送成功（当时第 5 个真实 sent 任务）。v0.3.2 三目标不同文案发送成功（第 6 个真实 sent 任务，真实 send_log 8 条）；v0.3.3 修复经 2026-12-20 真实复测通过（第 7 个真实 sent 任务，真实 send_log 11 条）。截至 2026-12-21 只读快照：QQ sent=7、cancelled=1、mock pending=2。真实多目标通知已验证；导员定向的取消/修订/多目标原文/超长拒绝等异常分支、真实入站 QQ msg_id 幂等、真实平台失败分支与 20–30 条实时模型质量评测仍未完成；确定性路由 20/20 只评给定抽取，不冒充实时模型准确率。
 
 ## 9. v0.3.0 导员本人私聊定向群发
 

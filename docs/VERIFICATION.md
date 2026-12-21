@@ -1,6 +1,6 @@
 # 验证记录
 
-日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节 v0.1.0 真实 QQ 基线，第 7–8 节 v0.2.0/v0.2.1 群入口守卫，第 9–10 节 v0.3.0 导员定向与真实验收，**最新 v0.3.2 多目标实发成功、v0.3.3 再次处理 prepend 顺序泄漏见第 11 节**。
+日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节 v0.1.0 真实 QQ 基线，第 7–8 节 v0.2.0/v0.2.1 群入口守卫，第 9–10 节 v0.3.0 导员定向与真实验收，第 11 节 v0.3.2 多目标实发成功与 v0.3.3 修复，**第 12 节 v0.3.3 真实复测通过（最新）**。较早段落里的“待复测”“当时数量”是当时的记录；最新结论和只读台账总数见第 12 节。
 
 ## 1. 自动化测试
 
@@ -188,8 +188,24 @@ node scripts/eval-routing.mjs
 
 - v0.2.1 修复（`{global:true,prepend:true}`）曾在当次运行通过真实复测，但只解决**注册当时**的顺序。安装版 DSH `dsh-time-context`、`dsh-tool-todo`、`dsh-action-cards` 等内建监听器也以 `{prepend:true}` 注册 `agent/pre-step`，会在重载/HMR 时比本项目更晚 unshift 到队首。21:33 配置变更后的重载使本守卫被压回内层；外层包裹 `next()` 后把空 enter 追加上下文成非空步骤，循环再次调用模型。这说明一次性“当前最外层”假设不够稳，必须保证每次分发前仍是最外层。
 - v0.3.3 `index.js`：保存唯一守卫 disposer；每次全局 `agent/inbox/inserted`（新输入落 inbox，早于 wakeDriver）及 `agent/status: running`（wakeDriver 启动后、pre-step 前）时释放旧注册，再以 `{global:true,prepend:true}` 重新注册同一 handler 到队首。不修改其他插件；不依赖一次加载顺序。`tests/plugin.test.mjs` 增加重排断言（初始1个有效守卫/inserted 旧失效仍1个 prepend/idle 不重排/running 再替换），全量 **60项通过**。
-- 项目插件已重载：UTC14:22:06.565 `plugin_disposed` → `.757 review_server_started/plugin_ready`，health `ok:true,simulated:false,mode:"mock+qq"`。**修复后尚无新真实群回合验证，需用户再发一条消息确认群里静默，不能仅凭测试/重载声称现场已通过。**
+- 项目插件已重载：UTC14:22:06.565 `plugin_disposed` → `.757 review_server_started/plugin_ready`，health `ok:true,simulated:false,mode:"mock+qq"`。**在本节记录时，修复后尚无新真实群回合验证；后续 v0.3.3 已由用户真实复测通过，见第 12 节。**
 
 ### 11.4 关于“取消上级群机器人的发言权限”
 
 - 方向正确：来源群只需要接收，不需要发送，平台层若可设置只读/禁言机器人是最强的纵深防御之一。但它**不能当作本次根因的唯一修复**：泄漏是由群消息触发的被动回复，不是主动群推；若 QQ 侧的开关仅限制“允许机器人主动发言”，可能不影响被动回复。应保留应用层 v0.3.3 修复并复测；平台权限能否在保留接收全部消息的同时禁止所有 bot 回复须以 QQ 实际选项与真实验证为准，未验证前不宣称仅靠权限即可解决。
+
+## 12. v0.3.3 真实复测通过（2026-12-20）
+
+### 12.1 复测结果
+
+- 项目插件在 `2026-12-20T14:22:06.565Z` 重载（`plugin_disposed` → `review_server_started`/`plugin_ready`），health 返回 `ok:true, simulated:false, mode:"mock+qq"`。
+- 用户在授权来源临时群先发一条闲聊：`2026-12-20T14:26:18.830Z` 工作流日志记录 `qq_group_ignored reason=too_short`；没有生成任务，也没有群内回复。
+- 随后用户发送一条新的虚构正式通知：`14:26:29.597Z extract_started` → `14:26:39.339Z prepared` / `qq_group_notice_accepted reason=formal_title` → `14:26:40.465Z approval_prompt_sent` → 导员本人在私聊中 `14:27:02.870Z confirmed` → 三个目标依次 `send_succeeded`（`14:27:04.450Z`、`14:27:05.669Z`、`14:27:06.942Z`）→ `14:27:06.944Z dispatch_finished status=sent`。
+- 只读核对授权来源群 DSH 会话：重载后的新群回合只有 inbox / turn start / turn end，没有 `step/start`、`assistant/message` 或群内 assistant 文本；工作流 `send_log` 只记录目标群的发送回执。此结论来自用户真实复测和本机只读日志/会话核对。
+- 只读 SQLite 快照（2026-12-21 查询）：QQ `sent` 任务 `7`、QQ `cancelled` `1`、旧 mock `pending_confirmation` `2`；`send_log` 中真实 QQ `sent` `11` 条。真实发送仅发生在授权临时群和虚构通知上；真实 OpenID、AppID/AppSecret、msg_id 和原数据库未写入本文档或公开仓库。
+- 结论：v0.3.3 的“每次输入/回合前动态把守卫重新置顶到最外层”修复经过真实复测；来源群保持静默，新通知经导员本人确认后成功发送到三个目标。第 11.3 节“尚无新真实群回合验证”的当时记录由本节更新。
+
+### 12.2 仍未验证
+
+- 真实入站 QQ 原始 `msg_id` 的幂等/跨重启防重、真实平台失败分支（频控、权限不足、过长、断网、部分失败/未知）、导员定向任务的取消/修订/多目标原文/超长拒绝等异常分支，仍只有自动或模拟测试覆盖。
+- 20–30 条脱敏/虚构通知的实时模型质量与安全评测尚未完成；确定性路由 20/20 只评预给定抽取字段上的规则，不等于实时模型准确率。

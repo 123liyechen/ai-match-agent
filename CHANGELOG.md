@@ -8,13 +8,14 @@
 
 - 真实复测发现：白名单配置触发的 HMR/插件重载后，DSH 其他内建 `agent/pre-step` 监听器（time-context、tool-todo、action-cards 等，也使用 `prepend:true`）可能排在本项目守卫外层。来源群新通知被工作流正常处理时，内建监听器把空 decision 追加成时间/运行时上下文提醒，群 Agent 仍运行模型并调用 `notify_status` 查询旧任务，在上级群泄漏了旧任务发送状态总结。新任务本身没有错发。
 - `index.js` 不再只注册一次守卫：保留同一个 `agent/pre-step` handler，在每次 `agent/inbox/inserted`（新输入落 inbox）和 `agent/status: running`（回合将开始）时释放在先的守卫注册，再以 `{global:true,prepend:true}` 重新置顶。这样无论其他 prepend 插件何时重载，真实 pre-step 分发时本项目守卫都在最外层；不修改其他插件。
-- `tests/plugin.test.mjs` 增加重排断言：输入插入后旧注册失效、仅保留一个有效守卫且仍为 prepend；idle 不重排；running 再次替换置顶。全量 60 项通过。修复已重载。
+- `tests/plugin.test.mjs` 增加重排断言：输入插入后旧注册失效、仅保留一个有效守卫且仍为 prepend；idle 不重排；running 再次替换置顶。全量 60 项通过。修复已重载，随后由用户真实复测通过（见下）。
 - **建议的第二道防线**：来源群应实行“只读/最小发言权限”。QQ 官方群权限是否提供仅禁发但仍能接收全部消息的开关取决于平台；若关闭的只是“主动发言”，可能拦不住对群消息的被动回复，因此不能替代应用层修复，只应作为纵深防御并通过真实测试确认。
 
 ### 同步记录（本次真实验收）
 
-- 用户按建议发送新虚构“期末诚信教育主题班会”通知；该真实任务状态为 `sent`，3 个目标（下级群1、下级群2、下级群3）各生成/发送不同文案，`send_log` 新增3条 sent。当前真实台账 qq sent=6（其中含3条多目标投递）、qq cancelled=1、mock pending=2；真实 send_log=8 条 sent。规则/多目标路径运行正常。
-- 本次泄漏发生在同一来源群回合的旧会话自由文本；修复已部署但**尚待用户再次真实发群消息复测**，不得仅凭自动测试或重载宣称现场已通过。
+- 用户按建议发送新虚构“期末诚信教育主题班会”通知；该真实任务状态为 `sent`，3 个目标（下级群1、下级群2、下级群3）各生成/发送不同文案，`send_log` 新增3条 sent。**当时快照**：真实台账 qq sent=6（其中含3条多目标投递）、qq cancelled=1、mock pending=2；真实 send_log=8 条 sent。规则/多目标路径运行正常。
+- 本次泄漏发生在同一来源群回合的旧会话自由文本；修复已部署，当时尚待真实复测。
+- **后续真实复测通过（2026-12-20 14:26–14:27 UTC；2026-12-21 文档回填）**：重载后来源群闲聊被 `qq_group_ignored too_short` 静默忽略；新虚构正式通知生成待确认任务，导员本人私聊确认后三个目标各 `send_succeeded`，`dispatch_finished status=sent`；来源群会话无 `step/start` 或 `assistant/message`。只读 SQLite 快照：QQ `sent` 任务 7、`cancelled` 1、mock pending 2；真实 `send_log sent` 11。详见 [VERIFICATION.md 第 12 节](docs/VERIFICATION.md)。
 
 ## v0.3.2 — 2026-12-20
 
