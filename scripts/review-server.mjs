@@ -20,6 +20,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const dataDir = resolve(argValue('--data-dir') ?? process.env.COUNSELOR_DATA_DIR ?? join(ROOT, 'data'));
 const routesFile = resolve(argValue('--routes') ?? process.env.COUNSELOR_ROUTES_FILE ?? join(ROOT, 'config', 'routes.json'));
 const routes = loadRoutes(routesFile);
+const dshUrl = process.env.COUNSELOR_DSH_URL || 'http://127.0.0.1:3080';
 const logger = createLogger(join(dataDir, 'logs', 'workflow.jsonl'), { mirrorConsole: true });
 const adapter = new MockAdapter({ outboxFile: join(dataDir, 'mock-outbox.jsonl') });
 const reviewBaseUrl = `http://127.0.0.1:${port}`;
@@ -32,7 +33,7 @@ const workflow = new WorkflowService({
   logger,
 });
 try {
-  const running = await startReviewServer({ workflow, port });
+  const running = await startReviewServer({ workflow, port, dshUrl });
   console.log(`辅导员通知分发 · 本地确认台已启动：${running.url}`);
   console.log(`适配器：${adapter.kind}（模拟，不连接 QQ） 数据：${dataDir}`);
   const stop = async () => {

@@ -35,6 +35,7 @@ export async function apply(ctx, config = {}) {
   const operator = config.operator ?? process.env.COUNSELOR_OPERATOR ?? routes.operatorDefault ?? '导员';
   const port = Number(config.reviewPort ?? process.env.COUNSELOR_REVIEW_PORT ?? 43110);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('counselor-workflow: reviewPort 无效');
+  const dshUrl = String(config.dshUrl ?? process.env.COUNSELOR_DSH_URL ?? 'http://127.0.0.1:3080');
   const adapterMode = String(config.adapter ?? process.env.COUNSELOR_ADAPTER ?? 'auto').toLowerCase();
   if (!['auto', 'mock', 'qq', 'both'].includes(adapterMode)) throw new Error('counselor-workflow: adapter 只能是 auto/mock/qq/both');
   const logger = createLogger(join(dataDir, 'logs', 'workflow.jsonl'), { mirrorConsole: config.debug === true });
@@ -108,7 +109,7 @@ export async function apply(ctx, config = {}) {
     throw error;
   }
   if (config.startReviewServer !== false) {
-    runtime.ready = startReviewServer({ workflow: service, port, host: '127.0.0.1', logger })
+    runtime.ready = startReviewServer({ workflow: service, port, host: '127.0.0.1', logger, dshUrl })
       .then((handle) => {
         runtime.handle = handle;
         logger.info('review_server_started', { url: handle.url, adapters: [...service.adapters.keys()] });

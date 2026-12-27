@@ -48,7 +48,10 @@ test('本地确认台：无脚本卡片展示原文/抽取/路由/文案/不确�
   const landing = await fetch(`${base}/`);
   assert.equal(landing.status, 200);
   const landingHtml = await landing.text();
-  assert.match(landingHtml, /本地确认台/);
+  assert.match(landingHtml, /AI Match Agent/);
+  assert.match(landingHtml, /辅导员工作流智能体/);
+  assert.match(landingHtml, /演示模式/);
+  assert.match(landingHtml, /进入 Agent 对话/);
   assert.doesNotMatch(landingHtml, /返家乡/);
   const missing = await fetch(`${base}/r/${'x'.repeat(43)}`);
   assert.equal(missing.status, 404);
@@ -86,6 +89,30 @@ test('本地确认台：无脚本卡片展示原文/抽取/路由/文案/不确�
   assert.equal(logText.includes(token), false);
   assert.equal(logText.includes('各位同学：'), false);
   assert.equal((await fetch(`${base}/r/${token}?notice=%3Cscript%3Ealert(1)%3C/script%3E`)).status, 200);
+});
+
+test('品牌首页：模式标注真实、待确认/最近任务只读、空状态诚实、不泄露敏感标识', async () => {
+  const { base, workflow, adapter } = await boot();
+  // 空状态：无任务时不伪造数字，且无脚本。
+  let html = await (await fetch(`${base}/`)).text();
+  assert.match(html, /AI Match Agent/);
+  assert.match(html, /辅导员工作流智能体/);
+  assert.match(html, /演示模式/);
+  assert.match(html, /进入 Agent 对话/);
+  assert.match(html, /还没有任务/);
+  assert.match(html, /待确认 <strong>0<\/strong>/);
+  assert.equal(html.includes('<script'), false, '首页不含脚本');
+
+  // 准备一个待确认任务后，首页显示待确认数量与脱敏标题，且不暴露群/消息/task 标识。
+  const prepared = await prepareDemo(workflow);
+  assert.equal(adapter.attempts.length, 0, '首页只读，不触发任何发送');
+  html = await (await fetch(`${base}/`)).text();
+  assert.match(html, /待确认 <strong>1<\/strong>/);
+  assert.match(html, /待导员确认/);
+  assert.ok(html.includes('关于开展2027年寒假“返家乡”社会实践项目申报的通知'));
+  assert.equal(html.includes('mock:source-upper-office'), false, '首页不暴露源群 id');
+  assert.equal(html.includes('mock-source-msg-0001'), false, '首页不暴露源消息 id');
+  assert.equal(html.includes(prepared.taskId), false, '首页不暴露内部 task id');
 });
 
 test('确认页拒绝未保存的修改；保存后版本+1、旧链接失效，重新确认才发送修订版本', async () => {

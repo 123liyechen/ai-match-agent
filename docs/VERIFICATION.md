@@ -226,3 +226,26 @@ node scripts/eval-routing.mjs
 - **未在真实 DSH 环境执行安装/启动**：本机未安装 pnpm 与 DSH，未执行 `dsh plugin --profile counselor add …`、未执行 `dsh --profile counselor` 启动、未打开 Web UI、未扫码绑定 QQ。`scripts/setup.ps1` 与 `scripts/start.ps1` 的实际端到端效果、专属 preset 在 UI 中的可选/默认行为，仍需评委机器实测。
 - 现有 60 项自动化测试与 `node scripts/demo.mjs` 未在本机重跑（本会话权限策略拦截了对克隆外部仓库代码的运行，且本机 Node 为 v24.16.0）；本轮未改动 `src/`、`index.js`、`tests/`，应不影响既有 60 项结果，但请按第 1 节自行确认。
 - `config/plugin.example.json` 的 `dataDir`/`routesFile` 相对路径释义未在 DSH 内实测；其解析逻辑（相对仓库根）以 `index.js` 的 `resolveFromRoot` 为准。
+
+## 14. v0.4.0 实装验证 + v0.5.0 品牌首页（2026-12-27）
+
+本节记录：本轮在真实 Windows 本机补做了 v0.4.0 的安装/启动验证（第 13.2 节列出的"未在真实 DSH 环境安装/启动"已在本机补做），并新增 v0.5.0 品牌首页的验证。运行时工作流 `src/workflow.mjs` 的状态机/守卫/发送逻辑未改动（仅新增只读 `homeStats()`）。
+
+### 14.1 环境（本机实测）
+
+- Node `v26.15.1`（winget 升级，满足 DSH engines `>=26.13.1`）；npm `11.21.3`；pnpm `12.31.0`（`npm install -g pnpm`）。
+- `scripts/setup.ps1` 实跑通过：DSH `0.3.0-rc.4` 下载、专属 profile `counselor` 创建、安装官方 `@tencent-connect/dsh-qqbot@0.5.6`、`@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件与专属 preset（本地 link）。
+- `npx @deepseek-ai/dsh@0.3.0-rc.4 --profile counselor` 实启通过：Web UI 监听 `127.0.0.1:3080`，本机确认台监听 `127.0.0.1:43110`，终端打印带 token 的地址。
+
+### 14.2 已做（v0.5.0 品牌首页）
+
+- 新增 `src/workflow.mjs` 只读 `homeStats()`；`src/review-ui.mjs` 新增 `renderHome()` 与首页样式；`src/review-server.mjs` 的 `/` 路由改为渲染首页（按已注册适配器判定演示/真实/混合，读 `homeStats()` 显示待确认数与最近任务）；`index.js`/`scripts/review-server.mjs` 透传 `dshUrl`；`scripts/start.ps1` 加 `--no-open` 与就绪后自动打开首页的后台观察器。
+- 全量 **61 项自动化测试通过**（60 通过 + 1 跳过本机真实路由项；新增 1 项首页测试：模式标注、待确认/最近任务只读、空状态、不泄露源群 id/消息 id/task id）。`node scripts/demo.mjs` 本机重跑通过。
+- 首页在 DSH 插件路径下真实渲染通过（`--profile counselor --no-open` 启动后 `curl 127.0.0.1:43110/`）：品牌「AI Match Agent」、模式=演示（未绑定 QQ 前 mock 为真）、待确认=0、空状态正确。
+- 实测 DSH Web UI 裸地址 `http://127.0.0.1:3080/` 无 token 返回 401（浏览器信任墙）；带 `?token=` 返回 303。因此首页「进入 Agent 对话」链接到可配置的 `dshUrl`（默认裸地址）并如实注明 token 从终端获取。
+
+### 14.3 未验证（如实，不宣称已完成）
+
+- `scripts/start.ps1` 的"等确认台就绪后自动打开浏览器首页"动作只做了 PowerShell 语法解析，未在真实 DSH 启动流程中端到端验证（DSH 为长驻服务，本机内存受限未长期运行）。
+- 未扫码绑定 QQ、未做真实发送；真实 QQ 模式下的首页模式标注（含 `qq` 适配器）仅由既有单测覆盖，未在真实绑定后实测。
+- 首页「进入 Agent 对话」的 token 未做无缝透传（DSH 带 token 的入口 URL 只在其自身 `webserver/entry-url` 服务内，本轮未读取）；首页如实提示用户从终端复制。

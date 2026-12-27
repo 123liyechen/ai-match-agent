@@ -49,15 +49,34 @@ if (-not (Test-Path (Join-Path $ProfileDir 'package.json'))) {
 }
 
 $webPort = if ($Port -gt 0) { $Port } else { 3080 }
+$homeUrl = "http://127.0.0.1:$ReviewPort/"
 
 Write-Host "启动「辅导员工作流智能体」专属 profile：$Profile" -ForegroundColor Cyan
-Write-Host "  Web UI（Agent 入口）：http://127.0.0.1:$webPort" -ForegroundColor Green
-Write-Host "  本机确认台（回环备用）：http://127.0.0.1:$ReviewPort" -ForegroundColor Green
+Write-Host "  品牌首页（AI Match Agent）：$homeUrl" -ForegroundColor Green
+Write-Host "  Agent 对话（DSH Web UI）：http://127.0.0.1:$webPort" -ForegroundColor Green
 Write-Host "  离线演示（在仓库根目录运行，不连 QQ、不调真实模型）： node scripts\demo.mjs"
 Write-Host "  按 Ctrl+C 停止。"
 Write-Host ""
 
-$dshArgs = @('--profile', $Profile)
+# 后台观察器：等 DSH 加载插件、确认台监听后自动打开品牌首页。
+# 只负责打开首页，不扫码、不填凭据、不发送任何消息。
+$watcher = Start-Job -ArgumentList $homeUrl -ScriptBlock {
+  param($url)
+  for ($i = 0; $i -lt 180; $i++) {
+    Start-Sleep -Seconds 1
+    try {
+      $r = Invoke-RestMethod -Uri ($url + 'health') -TimeoutSec 2 -ErrorAction Stop
+      if ($r.ok -eq $true) { Start-Process $url; break }
+    } catch { }
+  }
+}
+
+$dshArgs = @('--profile', $Profile, '--no-open')
 if ($Port -gt 0) { $dshArgs += @('--port', [string]$Port) }
 
-& $npx --yes "@deepseek-ai/dsh@$DshVersion" @dshArgs
+try {
+  & $npx --yes "@deepseek-ai/dsh@$DshVersion" @dshArgs
+} finally {
+  Stop-Job $watcher -ErrorAction SilentlyContinue
+  Remove-Job $watcher -Force -ErrorAction SilentlyContinue
+}

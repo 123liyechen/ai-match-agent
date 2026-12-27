@@ -554,6 +554,22 @@ export class WorkflowService {
     }));
   }
 
+  /** 品牌首页只读摘要：待确认数量 + 最近任务（脱敏，不含群/消息标识，供本地首页展示）。 */
+  homeStats({ recentLimit = 6 } = {}) {
+    const pending = this.db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE status = 'pending_confirmation'").get();
+    const recent = this.listTasks({ limit: recentLimit }).map((r) => ({
+      id: r.id,
+      status: r.status,
+      title: r.title,
+      deadlineAt: r.deadline_at,
+      deadlineText: r.deadline_text,
+      createdAt: r.created_at,
+      approvedAt: r.approved_at,
+      simulated: r.simulated,
+    }));
+    return { pendingCount: Number(pending?.n ?? 0), recent };
+  }
+
   rotateReviewToken(taskId) {
     const row = this._task(taskId);
     if (!row) throw new WorkflowError('TASK_NOT_FOUND', `任务不存在：${taskId}`);

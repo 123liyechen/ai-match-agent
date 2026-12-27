@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { WorkflowError } from './errors.mjs';
-import { renderErrorPage, renderLanding, renderTaskPage } from './review-ui.mjs';
+import { renderErrorPage, renderHome, renderTaskPage } from './review-ui.mjs';
 
 const MAX_BODY = 512 * 1024;
 
@@ -97,7 +97,7 @@ function statusForError(error) {
  * 本地导员确认台。只监听回环地址；路由令牌是高熵随机值，HTML 不包含任何脚本。
  * 此模块是唯一能触发确认/重试的代码路径；DSH 工具不暴露确认或发送能力。
  */
-export async function startReviewServer({ workflow, host = '127.0.0.1', port = 43110, logger = workflow.logger, quiet = false } = {}) {
+export async function startReviewServer({ workflow, host = '127.0.0.1', port = 43110, logger = workflow.logger, quiet = false, dshUrl = 'http://127.0.0.1:3080' } = {}) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('确认台只允许监听本机回环地址');
   if (!workflow || typeof workflow.confirmFromReview !== 'function') throw new Error('startReviewServer 需要 WorkflowService');
 
@@ -109,7 +109,12 @@ export async function startReviewServer({ workflow, host = '127.0.0.1', port = 4
         const adapters = [...(workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
         return sendJson(res, 200, { ok: true, service: 'counselor-notification-review', simulated: adapters.length === 1 && adapters[0] === 'mock', mode: adapters.join('+') || null, adapters });
       }
-      if (url.pathname === '/' && req.method === 'GET') return sendHtml(res, 200, renderLanding());
+      if (url.pathname === '/' && req.method === 'GET') {
+        const adapters = [...(workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
+        const mode = adapters.includes('qq') ? (adapters.includes('mock') ? 'mixed' : 'real') : 'demo';
+        const stats = typeof workflow.homeStats === 'function' ? workflow.homeStats({ recentLimit: 6 }) : { pendingCount: 0, recent: [] };
+        return sendHtml(res, 200, renderHome({ mode, pendingCount: stats.pendingCount, recent: stats.recent, dshUrl }));
+      }
       if (!url.pathname.startsWith('/r/')) return sendHtml(res, 404, renderErrorPage('页面不存在。', 404));
 
       const rest = url.pathname.slice(3);

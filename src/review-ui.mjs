@@ -225,7 +225,7 @@ function renderApprovals(task) {
   </section>`;
 }
 
-function pageShell({ title, body, subtitle = '' }) {
+function pageShell({ title, body, subtitle = '', brand = {} }) {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -238,18 +238,69 @@ function pageShell({ title, body, subtitle = '' }) {
 </style>
 </head>
 <body>
-<header class="topbar"><div class="topbar-inner"><div class="brand"><span class="brand-mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 4.5h10.5L19 8v11.5H5V4.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 11h8M8 14.5h5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="6" r="3.2" fill="#e5a04b" stroke="#0b4f4a" stroke-width="1.6"/></svg></span><div><div class="brand-name">辅导员工作流</div><div class="brand-sub">通知与群消息分发 · 本地确认台</div></div></div><div class="local-pill"><span class="dot"></span>仅本机访问 · 127.0.0.1</div></div></header>
+<header class="topbar"><div class="topbar-inner"><div class="brand"><span class="brand-mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 4.5h10.5L19 8v11.5H5V4.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 11h8M8 14.5h5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="6" r="3.2" fill="#e5a04b" stroke="#0b4f4a" stroke-width="1.6"/></svg></span><div><div class="brand-name">${escapeHtml(brand.name ?? '辅导员工作流')}</div><div class="brand-sub">${escapeHtml(brand.sub ?? '通知与群消息分发 · 本地确认台')}</div></div></div><div class="local-pill"><span class="dot"></span>仅本机访问 · 127.0.0.1</div></div></header>
 <main class="page">${body}${subtitle}</main>
 <footer class="footer"><span>辅导员工作流智能体 · 第一版垂直切片</span><span>所有发送先经导员确认 · 本页面含访问令牌，请勿转发链接</span></footer>
 </body></html>`;
 }
 
-export function renderLanding() {
+export function renderHome({ mode = 'demo', pendingCount = 0, recent = [], dshUrl = 'http://127.0.0.1:3080' } = {}) {
+  const modeBadge = mode === 'real'
+    ? '<span class="hmode real"><span class="dot"></span>真实 QQ 模式 · 官方机器人</span>'
+    : mode === 'mixed'
+      ? '<span class="hmode mixed"><span class="dot"></span>混合模式 · 含真实 QQ 发送</span>'
+      : '<span class="hmode demo"><span class="dot"></span>演示模式 · 本地模拟，不连接真实 QQ</span>';
+  const pendingList = recent.filter((t) => t.status === 'pending_confirmation');
+  const pendingHtml = pendingList.length === 0
+    ? '<div class="home-pending-empty">当前没有待导员确认的任务。</div>'
+    : `<ul class="home-tasks compact">${pendingList.map((t) => `<li class="home-task"><span class="home-task-status pending">待确认</span><div class="home-task-main"><div class="home-task-title">${escapeHtml(t.title)}</div><div class="home-task-meta">${fmtTime(t.createdAt)}${t.simulated ? ' · 模拟' : ''}</div></div></li>`).join('')}</ul>`;
+  const recentHtml = recent.length === 0
+    ? '<div class="home-empty">还没有任务。通过上级 QQ 群转发通知、或在 DSH 对话中提交通知后，任务会出现在这里。</div>'
+    : `<ul class="home-tasks">${recent.map((t) => {
+        const st = statusOf(t.status);
+        const deadline = t.deadlineText ? `<span class="home-deadline">截止 ${escapeHtml(t.deadlineText)}</span>` : '';
+        return `<li class="home-task"><span class="home-task-status ${st.cls}">${escapeHtml(st.label)}</span><div class="home-task-main"><div class="home-task-title">${escapeHtml(t.title)}</div><div class="home-task-meta">${fmtTime(t.createdAt)}${t.simulated ? ' · 模拟' : ''}${deadline ? ` · ${deadline}` : ''}</div></div></li>`;
+      }).join('')}</ul>`;
+  const body = `<style>${HOME_STYLE}</style>
+  <section class="home-hero">
+    <div class="home-eyebrow">AI MATCH AGENT</div>
+    <h1>辅导员工作流智能体</h1>
+    <p class="home-value">把上级群通知，变成经导员确认、发到正确目标群、可追溯的任务。</p>
+    <div class="home-badges">${modeBadge}</div>
+  </section>
+  <section class="home-grid">
+    <div class="home-card">
+      <h2>开始使用</h2>
+      <div class="home-actions">
+        <a class="home-btn primary" href="${escapeHtml(dshUrl)}">进入 Agent 对话 →</a>
+        <a class="home-btn" href="${escapeHtml(dshUrl)}">提交上级通知</a>
+        <a class="home-btn" href="#pending">查看待确认</a>
+        <a class="home-btn" href="#recent">查看最近任务</a>
+      </div>
+      <div class="home-note">「进入 Agent 对话」打开 DSH 的 Web 界面；DSH 首次在浏览器中打开时需要终端里显示的 token（启动时已打印）。提交通知在 DSH 对话中完成，通知会先形成待确认卡片，只有导员本人确认后才发送。</div>
+    </div>
+    <div class="home-card" id="pending">
+      <h2>当前状态</h2>
+      <div class="home-pending-count">待确认 <strong>${pendingCount}</strong> 个</div>
+      ${pendingHtml}
+      <div class="home-note">离线演示（不连 QQ、不调真实模型）：在仓库目录运行 <code>node scripts\\demo.mjs</code></div>
+    </div>
+  </section>
+  <section class="home-card home-recent" id="recent">
+    <h2>最近任务（只读）</h2>
+    ${recentHtml}
+  </section>`;
   return pageShell({
-    title: '辅导员工作流 · 本地确认台',
-    body: `<section class="landing"><div class="landing-badge">LOCAL REVIEW CONSOLE</div><h1>让每条通知，<br>发得准、看得见、留得下。</h1><p>这是通知分发工作流的本地导员确认台。请从 DSH 智能体返回的消息中打开专属确认链接，核对原通知、抽取结果、路由依据与分群文案后再作决定。</p><div class="landing-points"><span>① 原通知与抽取结果</span><span>② 本地规则路由依据</span><span>③ 分群文案可修改</span><span>④ 确认后才发送并留痕</span></div><p class="muted small">此首页不展示任何任务或通知数据。</p></section>`,
+    title: 'AI Match Agent · 辅导员工作流智能体',
+    body,
+    brand: { name: 'AI Match Agent', sub: '辅导员工作流智能体 · 本地首页' },
   });
 }
+
+const HOME_STYLE = `
+.home-hero{max-width:1120px;margin:26px auto 0;padding:0 24px}.home-hero h1{font-size:clamp(28px,4vw,42px);color:#123e39;margin:6px 0 10px;font-weight:780;letter-spacing:.3px}.home-eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:3px;color:#2e7e71;font-weight:750}.home-value{color:#4d6861;font-size:16px;max-width:720px;margin:0 0 16px}.home-badges{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}.hmode{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:650;padding:6px 13px;border-radius:99px;border:1px solid}.hmode .dot{width:8px;height:8px;border-radius:50%;background:currentColor}.hmode.demo{background:#fff2df;color:#7a4d10;border-color:#f0d3a0}.hmode.real{background:#d9f4eb;color:#0a5d45;border-color:#a8d9c9}.hmode.mixed{background:#ffe6bf;color:#6e430d;border-color:#efd09a}.home-grid{max-width:1120px;margin:22px auto 0;padding:0 24px;display:grid;grid-template-columns:1fr 1fr;gap:18px}.home-card{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:24px 26px;box-shadow:var(--shadow)}.home-card h2{font-size:17px;margin-bottom:14px}.home-actions{display:flex;flex-direction:column;gap:9px;align-items:flex-start}.home-btn{display:inline-block;text-decoration:none;font-size:13.5px;font-weight:650;border-radius:10px;padding:9px 15px;border:1px solid #badbd0;background:#e9f4f0;color:#0d5c54}.home-btn:hover{border-color:#52a895}.home-btn.primary{background:linear-gradient(180deg,#158174,#0b655d);color:#fff;border-color:transparent;box-shadow:0 5px 12px rgba(14,98,91,.2)}.home-note{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.7}.home-note code{font-size:11px}.home-pending-count{font-size:15px;margin-bottom:10px}.home-pending-count strong{font-size:26px;color:var(--amber);margin:0 2px}.home-pending-empty{font-size:13px;color:var(--muted)}.home-recent{margin:18px auto 0;max-width:1120px}.home-tasks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}.home-tasks.compact{gap:7px}.home-task{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff}.home-task-status{flex:none;font-size:11px;font-weight:700;border-radius:99px;padding:3px 9px;white-space:nowrap;background:#edf1ed;color:#657570;border:1px solid #d8e0da}.home-task-status.pending{background:var(--amber-soft);color:#8a5a12;border-color:#f2d4a7}.home-task-status.success{background:var(--green-soft);color:#0f6f50;border-color:#b5dfcb}.home-task-status.danger{background:var(--red-soft);color:#9d3030;border-color:#efc2bc}.home-task-status.warning{background:#fff4df;color:#845818;border-color:#f2dbad}.home-task-status.unknown{background:#efeafd;color:#5e4e91;border-color:#d4c8ef}.home-task-status.info{background:#e5f1f8;color:#296580;border-color:#bfd8e6}.home-task-main{min-width:0}.home-task-title{font-size:14px;font-weight:650;overflow-wrap:anywhere}.home-task-meta{font-size:11.5px;color:var(--muted);margin-top:2px}.home-deadline{color:#7c4709}.home-empty{padding:22px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px;font-size:13.5px}
+@media(max-width:760px){.home-grid{grid-template-columns:1fr}.home-hero h1{font-size:28px}}
+`;
 
 export function renderErrorPage(message, status = 400) {
   return pageShell({
