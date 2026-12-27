@@ -209,3 +209,20 @@ node scripts/eval-routing.mjs
 
 - 真实入站 QQ 原始 `msg_id` 的幂等/跨重启防重、真实平台失败分支（频控、权限不足、过长、断网、部分失败/未知）、导员定向任务的取消/修订/多目标原文/超长拒绝等异常分支，仍只有自动或模拟测试覆盖。
 - 20–30 条脱敏/虚构通知的实时模型质量与安全评测尚未完成；确定性路由 20/20 只评预给定抽取字段上的规则，不等于实时模型准确率。
+
+## 13. v0.4.0 打包/入口新增（2026-12-21）：一键脚本与专属 profile/preset 的静态验证
+
+本节记录本轮（打包/入口新能力）实际做了什么验证、什么未验证；运行时工作流 `src/`、`index.js` 未改动。
+
+### 13.1 已做（静态，本机）
+
+- 新增 `scripts/setup.ps1`、`scripts/start.ps1`：均通过 Windows PowerShell 5.1 语法解析（UTF-8 带 BOM）；`setup.ps1 -DryRun` 控制流正确——正确解析 Node 版本并对不满足 DSH engines（`^24.22.3 || >=26.13.1`）的 `v24.16.0` 给出警告、正确报告本机缺少 pnpm 并给出可执行安装提示，未静默失败。
+- 新增 `deploy/counselor-preset/cordis.patch.yml`：通过 js-yaml 解析；preset 声明与 `agent-preset-registry` 覆盖的结构逐字段对照官方 DSH `0.3.0-rc.4` 已发布包内的 `@deepseek-ai/dsh-web-app/presets/{standard,minimal}.patch.yml`、`cordis.patch.yml` 以及 loader 补丁方言文档，未发明不存在的配置项。
+- 引用的插件包名（`@deepseek-ai/dsh-agent-preset`、`@deepseek-ai/dsh-persona`、`@deepseek-ai/dsh-compaction-basic`、`@deepseek-ai/dsh-command-compact`）经核对均为 DSH `0.3.0-rc.4` 安装自带的依赖；本 preset bundle 无第三方依赖。
+- 官方 QQ 通道安装方式核对：`@tencent-connect/dsh-qqbot@0.5.6` 官方 `install.sh`/`cordis.patch.yml` 确认其通过 `dsh plugin --profile <name> add @tencent-connect/dsh-qqbot` 安装并自动加入 bundle 层；其行 `id=im-qqbot`、凭据经扫码后由插件自身写入 profile，脚本不代写。
+
+### 13.2 未验证（如实，不宣称已完成）
+
+- **未在真实 DSH 环境执行安装/启动**：本机未安装 pnpm 与 DSH，未执行 `dsh plugin --profile counselor add …`、未执行 `dsh --profile counselor` 启动、未打开 Web UI、未扫码绑定 QQ。`scripts/setup.ps1` 与 `scripts/start.ps1` 的实际端到端效果、专属 preset 在 UI 中的可选/默认行为，仍需评委机器实测。
+- 现有 60 项自动化测试与 `node scripts/demo.mjs` 未在本机重跑（本会话权限策略拦截了对克隆外部仓库代码的运行，且本机 Node 为 v24.16.0）；本轮未改动 `src/`、`index.js`、`tests/`，应不影响既有 60 项结果，但请按第 1 节自行确认。
+- `config/plugin.example.json` 的 `dataDir`/`routesFile` 相对路径释义未在 DSH 内实测；其解析逻辑（相对仓库根）以 `index.js` 的 `resolveFromRoot` 为准。

@@ -1,10 +1,10 @@
-# 辅导员工作流 · 通知与群消息分发（v0.3.3）
+# 辅导员工作流 · 通知与群消息分发（v0.4.0）
 
 > **作品说明 / 原创贡献 / 评审导航：[docs/SUBMISSION.md](docs/SUBMISSION.md)**
 
 这是“辅导员工作流智能体”的第一个可插拔工作流：把上级群通知变成**经导员确认、发到正确目标群、并有据可查的任务**。它不是独立群发脚本——工作流作为 DSH Host 插件运行，复用当前 DSH 模型与 SQLite 台账，支持 QQ 私聊确认和本机网页确认。QQ 机器人只是入口/渠道；本轮只实现“通知与群消息分发”，没有实现完整周报、催办或其他工作流。
 
-> **当前状态（2026-12-21 文档更新，v0.3.3）**：真实 QQ 链路已在用户授权的临时群验证。上级群非 @ 通知 → 官方 `@tencent-connect/dsh-qqbot@0.5.6` → 实时候选抽取/路由/分群文案 → 官方 `@tencent-connect/qqbot-nodejs@1.1.0` 私聊导员确认卡 → 导员本人回复 6 位数字码 → 真实目标群发送并留回执。v0.2.0 新增确定性 QQ 群入口守卫；v0.2.1 改为 prepend 最外层；v0.3.0 新增**导员本人私聊定向群发**并已真实通过；v0.3.2 下级群2/下级群3 加入官方白名单，三个目标的多目标通知发送成功（3条不同文案回执）。v0.3.3 发现其他 prepend 内建监听器在 HMR 后可能越过守卫，改为每次新输入进入 inbox 和 Agent 转 running 时动态把同一守卫重新置顶；该修复已由用户于 2026-12-20 真实复测通过（见[验证记录第 12 节](docs/VERIFICATION.md)）：来源群闲聊被静默忽略，新通知只生成私聊确认卡并由导员本人确认后发到三个目标，来源群会话没有模型步骤或 assistant 回复。真实发送始终必须由导员本人确认，没有无人确认自动群发。截至 2026-12-21 只读快照：真实 QQ `sent` 任务 7、`cancelled` 1、旧 mock `pending` 2；真实 `send_log sent` 11 条（均为授权临时群和虚构通知）。
+> **当前状态（2026-12-21 文档更新，v0.4.0）**：真实 QQ 链路已在用户授权的临时群验证。上级群非 @ 通知 → 官方 `@tencent-connect/dsh-qqbot@0.5.6` → 实时候选抽取/路由/分群文案 → 官方 `@tencent-connect/qqbot-nodejs@1.1.0` 私聊导员确认卡 → 导员本人回复 6 位数字码 → 真实目标群发送并留回执。v0.2.0 新增确定性 QQ 群入口守卫；v0.2.1 改为 prepend 最外层；v0.3.0 新增**导员本人私聊定向群发**并已真实通过；v0.3.2 下级群2/下级群3 加入官方白名单，三个目标的多目标通知发送成功（3条不同文案回执）。v0.3.3 发现其他 prepend 内建监听器在 HMR 后可能越过守卫，改为每次新输入进入 inbox 和 Agent 转 running 时动态把同一守卫重新置顶；该修复已由用户于 2026-12-20 真实复测通过（见[验证记录第 12 节](docs/VERIFICATION.md)）：来源群闲聊被静默忽略，新通知只生成私聊确认卡并由导员本人确认后发到三个目标，来源群会话没有模型步骤或 assistant 回复。真实发送始终必须由导员本人确认，没有无人确认自动群发。截至 2026-12-21 只读快照：真实 QQ `sent` 任务 7、`cancelled` 1、旧 mock `pending` 2；真实 `send_log sent` 11 条（均为授权临时群和虚构通知）。v0.4.0 新增一键部署/启动脚本与专属 profile/preset（见第 3.0 节），运行时工作流无变化。
 
 ![导员待确认卡片（早期模拟演示截图，不是真实 QQ 截图）](docs/screenshots/review-pending.png)
 
@@ -56,11 +56,24 @@ QQ 群（官方 dsh-qqbot 已放行）
 
 ## 3. 运行与安装
 
+### 3.0 一键部署与启动（推荐，v0.4.0 新增）
+
+在一台干净的 Windows 10/11 电脑上，用仓库自带的脚本完成依赖检查、profile 初始化与插件安装（脚本只做“部署准备”，**不会自动扫码绑定 QQ、自动填 AppSecret、自动同意群权限或发送任何消息**）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # 部署准备；可加 -DryRun 预览将执行的命令
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1    # 启动专属 profile，进入「辅导员工作流智能体」
+```
+
+`setup.ps1` 会：检查 Node（本项目要求 >=24；DSH `0.3.0-rc.4` 建议 `^24.22.3 || >=26.13.1`）与 pnpm；用官方 `npx @deepseek-ai/dsh@0.3.0-rc.4` 从 web 模板创建专属 profile（默认 `counselor`，只初始化不启动）；安装官方 `@tencent-connect/dsh-qqbot@0.5.6`、官方 `@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件 `@counselor/notification-workflow`（本地目录）与专属 Agent preset（`deploy/counselor-preset`）。脚本幂等：重复运行不重建 profile、不重复安装；缺 Node/pnpm/网络时给出明确、可执行的提示。结尾打印仍需你本人完成的步骤（扫码绑定、临时群、群主权限、`config/routes.local.json` 模板等）。
+
+`start.ps1` 启动后进入专属 profile：Web UI（Agent 入口）默认 `http://127.0.0.1:3080`，本项目内嵌确认台 `http://127.0.0.1:43110`。专属 preset「辅导员工作流智能体」是该 profile 的默认 Agent 预设，加载官方 QQ 通道与 `@counselor/notification-workflow` 插件；persona 与选择说明见 [deploy/counselor-preset/README.md](deploy/counselor-preset/README.md)。
+
 ### 3.1 环境
 
 - Windows，本机运行；已验证 DSH `0.3.0-rc.4`（Desktop profile `desktop`），Node 命令环境 `v26.8.2`（DSH 内嵌 Node 也可运行）。
 - 代码要求 Node `>=24`（使用内置 `node:sqlite`）；**没有第三方 npm 运行时依赖**，无需 `npm install`。
-- 当前本地插件通过 profile 链接到 `D:\dsh\counselor-workflow`。换 profile 时通过 DSH 插件管理 `install_bundle(target="D:\\dsh\\counselor-workflow")` 安装。不要修改 DSH 安装目录或 app.asar。
+- 推荐用 `scripts\setup.ps1`（见 3.0）以本地目录方式把仓库插件与专属 preset 装进专属 profile（默认 `counselor`），不硬编码任何盘符或用户名。手动安装等价于 `npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile counselor add <仓库绝对路径>`。不要修改 DSH 安装目录或 app.asar。
 - 真实 QQ 路径只使用官方 `@tencent-connect/dsh-qqbot` 和官方 `@tencent-connect/qqbot-nodejs`；不启动第二个 WebSocket，不实现/使用第三方个人 QQ 协议。
 
 ### 3.2 本地路由与真实配置边界
@@ -102,7 +115,7 @@ c2c Agent 会把要发的原文放入 `message_text`、把导员明确说出的�
 ### 3.5 离线演示与测试
 
 ```powershell
-Set-Location D:\dsh\counselor-workflow
+Set-Location <本仓库目录>    # 例如 C:\path\to\ai-match-agent，或先 cd 到仓库根目录
 node scripts/demo.mjs
 node scripts/eval-routing.mjs
 node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs

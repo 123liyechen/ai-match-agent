@@ -1,0 +1,21 @@
+{
+  "name": "@counselor/agent-preset",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "辅导员工作流智能体（ai-match-agent）的专属 DSH Agent preset：定义角色、工作流入口与最小工具范围，供专属 profile 或官方 QQ 机器人选择。",
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0",
+    "dsh": "^0.3.0-rc.4"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "README.md"
+  ]
+}

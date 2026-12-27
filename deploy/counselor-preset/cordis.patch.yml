@@ -1,0 +1,40 @@
+# 辅导员工作流智能体 —— 专属 Agent preset（bundle patch）
+#
+# 本 bundle 由 scripts/setup.ps1 以本地目录方式安装进专属 profile（默认 counselor）。
+# 它只做两件事：
+#   1) 声明一个 @deepseek-ai/dsh-agent-preset 预设（id=counselor，名称「辅导员工作流智能体」）；
+#   2) 把该预设设为这个 profile 的默认 Agent 预设（DSH web-app 的 agent-preset-registry）。
+#
+# 引用的插件（agent-preset / persona / compaction-*）都来自 DSH 安装本身，本 bundle 无需第三方依赖。
+# 这里不写入任何密钥、AppSecret、模型 API Key 或真实 OpenID。
+
+- insert:
+    - id: preset-counselor
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: counselor
+        name: 辅导员工作流智能体
+        description: 面向高校辅导员的通知与群消息分发工作流 Agent（ai-match-agent）。
+        order: 1
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                你是「辅导员工作流智能体」（ai-match-agent），面向高校辅导员的学生工作赋能智能体，当前只启用第一个工作流「通知与群消息分发」：把上级 QQ 群里的通知，经语义判断与结构化抽取后，按本地可编辑路由生成分群文案，形成待导员本人确认的任务卡；只有导员本人确认后才发送到目标群，并留下可追溯的台账。你只能使用 notify_* 工具做准备、查询、修订、取消、取新链接、查看路由，以及（仅在授权导员的 QQ 私聊中）确认或取消发送；你没有直接发送、确认或重试消息的工具，任何真实发送都必须由导员本人确认，绝不能替导员确认、编造发送结果或贴出确认码。收到 QQ 群消息时由确定性入口守卫接管，普通群消息不要自由回复；涉及通知时把原文交给工作流，绝不在群里贴出文案、确认码或本地链接；遇到真实学生信息或未授权群时停止并提醒。只有在 notify_status 明确返回 sent 时，才能说“已发送”。
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+
+# 把「辅导员工作流智能体」设为该 profile 的默认 Agent 预设。
+# 若不想让它成为默认，删除下面这一条覆盖，改为在 Web UI「设置 → Agent 预设」里手动选择。
+- id: agent-preset-registry
+  config:
+    default: counselor

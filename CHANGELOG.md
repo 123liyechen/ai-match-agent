@@ -2,6 +2,23 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## v0.4.0 — 2026-12-21（本地完成，未 push / 未打 tag，待确认）
+
+向后兼容新增：**一键部署与启动脚本**、**专属 Agent profile/preset**。运行时工作流（`src/`、`index.js`）无变化。
+
+### 新增
+
+- `scripts/setup.ps1`：在干净 Windows 上一键完成依赖检查（Node/pnpm/DSH CLI/网络）、从官方 web 模板初始化专属 profile（默认 `counselor`，只初始化不启动）、安装官方 QQ 通道与 SDK、以本地目录方式安装本项目插件与专属 preset。幂等、路径可移植（基于 `$PSScriptRoot`）、带 `-DryRun` 预览；不扫码、不填凭据、不发送消息，结尾打印仍须用户本人完成的步骤。
+- `scripts/start.ps1`：启动专属 profile 并打印 Web UI（127.0.0.1:3080）与本机确认台（127.0.0.1:43110）地址。
+- `deploy/counselor-preset/`：专属 Agent preset bundle（`@counselor/agent-preset`），声明 `@deepseek-ai/dsh-agent-preset` 预设 `id=counselor`（名称「辅导员工作流智能体」，persona 明确角色/工作流入口/最小工具范围，不开放 shell/文件/网页工具），并把 `counselor` 设为该 profile 的默认 Agent 预设。
+- 文档：README 新增第 3.0 节、SUBMISSION 第 3/8/11 节同步入口与复现口径；`config/plugin.example.json` 的绝对路径示例改为相对路径。
+
+### 验证口径
+
+- 本机只做**静态验证**：两个 PowerShell 脚本通过 Windows PowerShell 5.1 语法解析，`setup.ps1 -DryRun` 控制流正确（正确识别 Node v24.16.0 不满足 DSH engines 并提示、正确报告缺少 pnpm）；`cordis.patch.yml` 通过 js-yaml 解析。DSH profile/preset 的 patch 格式依据官方 DSH `0.3.0-rc.4` 已发布包内的 `presets/*.patch.yml`、`cordis.patch.yml` 与 loader 文档逐一核对，未自行发明配置项。
+- **未在真实 DSH / QQ 环境验证**：本机未安装 pnpm / DSH / QQ，未执行 `dsh plugin`、`dsh --profile counselor` 启动、未扫码绑定。脚本与 preset 的实际安装/启动效果待评委机器实测，不要宣称已通过安装/启动验证。
+- 现有 60 项测试与 `node scripts/demo.mjs` 未在本机重跑（本会话权限策略拦截了对克隆外部仓库代码的运行，且本机 Node 为 v24.16.0）；本轮未改动 `src/`、`index.js` 或测试，应不影响其行为，但仍请按 [VERIFICATION.md](docs/VERIFICATION.md) 第 1 节自行确认。
+
 ## v0.3.3 — 2026-12-20
 
 ### 修复：即使其他插件也用 prepend，QQ 群入口守卫仍须在每次回合前位于最外层
