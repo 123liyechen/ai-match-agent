@@ -1,6 +1,6 @@
 # 验证记录
 
-日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节 v0.1.0 真实 QQ 基线，第 7–8 节 v0.2.0/v0.2.1 群入口守卫，第 9–10 节 v0.3.0 导员定向与真实验收，第 11 节 v0.3.2 多目标实发成功与 v0.3.3 修复，**第 12 节 v0.3.3 真实复测通过（最新）**。较早段落里的“待复测”“当时数量”是当时的记录；最新结论和只读台账总数见第 12 节。
+日期：2026-12-19 起（本机 Windows，时区 Asia/Shanghai）；范围是模拟通知、虚构临时群和模拟/官方接口发送，未使用真实学生资料。本文按时间追加：第 1–5 节保留初版 mock 阶段历史，第 6 节 v0.1.0 真实 QQ 基线，第 7–8 节 v0.2.0/v0.2.1 群入口守卫，第 9–10 节 v0.3.0 导员定向与真实验收，第 11 节 v0.3.2 多目标实发成功与 v0.3.3 修复，第 12 节 v0.3.3 真实复测通过，第 13–14 节为 v0.4.0/v0.5.0 原始验证记录，**第 15 节为 onboarding 验收缺陷修复的回归（最新，取代前文与本次修复相冲突的口径）**。较早段落里的“待复测”“当时数量”“未验证”为当时记录。
 
 ## 1. 自动化测试
 
@@ -249,3 +249,31 @@ node scripts/eval-routing.mjs
 - `scripts/start.ps1` 的"等确认台就绪后自动打开浏览器首页"动作只做了 PowerShell 语法解析，未在真实 DSH 启动流程中端到端验证（DSH 为长驻服务，本机内存受限未长期运行）。
 - 未扫码绑定 QQ、未做真实发送；真实 QQ 模式下的首页模式标注（含 `qq` 适配器）仅由既有单测覆盖，未在真实绑定后实测。
 - 首页「进入 Agent 对话」的 token 未做无缝透传（DSH 带 token 的入口 URL 只在其自身 `webserver/entry-url` 服务内，本轮未读取）；首页如实提示用户从终端复制。
+
+## 15. onboarding 验收缺陷修复（2026-12-27）
+
+本节记录独立验收报告（v0.5.0 onboarding）所列缺陷的修复与回归；不改通知状态机、确认/发送权限、真实 QQ 凭据或真实群数据。修复在独立 git worktree `D:\dsh\ai-match-agent-fix` 进行；证据在本地 `ai-match-agent-test-evidence-v050`（不入库）。
+
+### 15.1 自动化与静态检查
+
+- `node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs`：**63 项 / 62 通过 / 1 跳过（本机真实路由项，隔离工作树无 `routes.local.json`）/ 0 失败**。新增两项：
+  - QQ 适配器 `isAvailable()` 按实时凭据判断；缺凭据、异常、无法同步确认的异步返回均为不可用，且不实例化 SDK 客户端、不发网络请求。
+  - 真实回环确认台回归：mock + 已登记但未绑定的 qq 适配器 → `/health` `simulated:true, mode:"mock", adapters:["mock"]`、首页「演示模式」；写入假凭据后同进程下一次请求变为 `simulated:false, mode:"mock+qq"`、首页「混合模式」；撤销后恢复演示。`instanceId` 只回传启动器传入值。
+- 两份 `.ps1` 保持 UTF-8 BOM 并通过 Windows PowerShell 5.1 Parser 语法检查。实跑 `scripts\setup.ps1 -DryRun`（临时空 `DSH_HOME`）：Node v26.8.2 明确 WARNING 不满足 engines，随后继续预览；打印「仅预览，未实际创建 profile」，临时目录未创建。
+
+### 15.2 端口冲突、参数传递与失败退出
+
+- 真实占用环境（原始 43110/PID10572、当时用户自建 3080/PID20644）：修复后的 `start.ps1` 无参会以退出码 1 报「DSH Web UI 端口 3080 已被占用；未启动新实例」；仅 `-Port 3090` 时以退出码 1 报「确认台端口 43110 已被占用」，不会拉起子进程或打开旧确认台；`-Port 3090 -ReviewPort 3090` 直接拒绝同端口。原监听未变化。
+- 用假 `npx.cmd`（仅写回参数/环境并退出，不启动产品）验证：成功退出码 0，收到 `ARGS=--yes @deepseek-ai/dsh@0.3.0-rc.4 --profile counselor --no-open --port 3090`、`COUNSELOR_REVIEW_PORT=43112`、`COUNSELOR_DSH_URL=http://127.0.0.1:3090`、32 位 hex `COUNSELOR_REVIEW_INSTANCE`；假 npx 退出码 7 时脚本退出码 7，打印「DSH 启动失败（退出码 7）」。
+
+### 15.3 隔离 profile 真实启动回归
+
+- 新建一次性 `DSH_HOME=D:\dsh\fix-e2e-dsh-home`（不动真实 `C:\Users\ASUS\.dsh`）；修复后 `setup.ps1` 实装 22.3 s 成功：警告 Node v26.8.2 engines，同时创建临时 counselor、安装同版本官方 QQ 包及链接到修复工作树的本项目插件/preset。临时 profile 未扫码、无绑定。
+- 清空继承的 `DSH_*`/`COUNSELOR_*` 后，运行修复后的 `scripts\start.ps1 -Port 3090 -ReviewPort 43112`：临时实例只监听 3090/43112；DSH 终端输出 3090 的带 token 地址（日志已脱敏）。首轮发现并修复了 `start.ps1` 未向子进程传 `DSH_PROFILE/DSH_PROFILE_DIR` 时插件会退回 `desktop` 的隐患；重跑后 `plugin_ready`：`port:43112, requestedPort:43112, adapters:["mock","qq"], qqConfigured:false, routesFile:"routes.json", dataDir:"D:\\dsh\\ai-match-agent-fix\\data"`。
+- 重跑真实 `GET http://127.0.0.1:43112/health`：`{"ok":true,"service":"counselor-notification-review","simulated":true,"mode":"mock","adapters":["mock"],"instanceId":"<32位hex>"}`。虽然 qq 适配器对象已登记，但未绑定不计入可用能力。真实首页 HTTP 200：标题正确、显示「演示模式 · 本地模拟，不连接真实 QQ」、待确认 0/空状态，两枚导航链接均为 `http://127.0.0.1:3090`（不是默认 3080）。
+- 自动打开：就绪日志 21:08:43 左右；Edge 新 renderer PID23456 于 **21:08:43** 创建；本机 Edge 历史的测试 URL 记录于 **21:08:43.877816+08:00** 新增 `http://127.0.0.1:43112/`、标题正确（累计 visits=2，含首轮隔离运行）。修复后的 watcher 只认自己随机实例的 `/health`，不是任何 `{ok:true}`。测试后仅停止自建临时实例，3080/43111 的用户实例与原始 43110 不受影响；未发真实 QQ 消息、未调用模型。
+
+### 15.4 仍未验证
+
+- 未用真实 QQ 机器人重新绑定/发送验收本次修复；`isAvailable()` 的凭据存在/缺失动态分支已由单测与真实未绑定启动覆盖，不代表已重新验证真实平台发送。尚未实现首次使用的路由自动发现/配置向导；真实群配置仍是本机忽略文件与导员显式确认的边界。
+- 多轮实时模型质量、真实 QQ 绑定后的首页展示与真实发送仍不在本次缺陷回归范围。

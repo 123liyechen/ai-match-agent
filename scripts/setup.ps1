@@ -97,11 +97,16 @@ $nMajor = [int]$Matches[1]; $nMinor = [int]$Matches[2]; $nPatch = [int]$Matches[
 if ($nMajor -lt 24) {
   throw "本项目要求 Node >= 24（使用内置 node:sqlite）。当前为 $nodeRaw，请先升级 Node.js。"
 }
-$satisfiesDsh = ($nMajor -ge 26) -or ($nMajor -eq 24 -and ($nMinor -gt 22 -or ($nMinor -eq 22 -and $nPatch -ge 3)))
+# DSH engines: ^24.22.3 || >=26.13.1. 不能把 26.0–26.13.0 或 25.x 当作满足。
+$satisfiesDsh = (
+  ($nMajor -eq 24 -and ($nMinor -gt 22 -or ($nMinor -eq 22 -and $nPatch -ge 3))) -or
+  ($nMajor -gt 26) -or
+  ($nMajor -eq 26 -and ($nMinor -gt 13 -or ($nMinor -eq 13 -and $nPatch -ge 1)))
+)
 if ($satisfiesDsh) {
   Write-Ok "Node $nodeRaw 满足 DSH engines（^24.22.3 || >=26.13.1）"
 } else {
-  Write-Warning "Node $nodeRaw 不满足 DSH 0.3.0-rc.4 的 engines（^24.22.3 || >=26.13.1），npm 可能打印 engines 警告；建议升级到 >=24.22.3 或 >=26.13.1。本脚本仍会尝试继续。"
+  Write-Warning "Node $nodeRaw 不满足 DSH 0.3.0-rc.4 的 engines（^24.22.3 || >=26.13.1），npm 可能打印 engines 警告；建议改用 24.22.3 及以上的 24.x，或升级到 26.13.1 及以上。本脚本仍会尝试继续。"
 }
 
 # pnpm：dsh plugin 内部转发到 pnpm。
@@ -136,7 +141,11 @@ if (Test-Path (Join-Path $ProfileDir 'package.json')) {
 } else {
   Write-Info "从官方 web 模板创建 profile（只初始化、不启动）……"
   Invoke-Dsh -DshArgs @('--dump-config', '--profile', $Profile, '--from-default-profile', 'web') -Silent
-  Write-Ok "已创建 profile"
+  if ($DryRun) {
+    Write-Info "（仅预览，未实际创建 profile）"
+  } else {
+    Write-Ok "已创建 profile"
+  }
 }
 
 # ================= 4. 安装依赖 =================

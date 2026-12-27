@@ -65,9 +65,9 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # 部署准备；�
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1    # 启动专属 profile，进入「辅导员工作流智能体」
 ```
 
-`setup.ps1` 会：检查 Node（本项目要求 >=24；DSH `0.3.0-rc.4` 建议 `^24.22.3 || >=26.13.1`）与 pnpm；用官方 `npx @deepseek-ai/dsh@0.3.0-rc.4` 从 web 模板创建专属 profile（默认 `counselor`，只初始化不启动）；安装官方 `@tencent-connect/dsh-qqbot@0.5.6`、官方 `@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件 `@counselor/notification-workflow`（本地目录）与专属 Agent preset（`deploy/counselor-preset`）。脚本幂等：重复运行不重建 profile、不重复安装；缺 Node/pnpm/网络时给出明确、可执行的提示。结尾打印仍需你本人完成的步骤（扫码绑定、临时群、群主权限、`config/routes.local.json` 模板等）。
+`setup.ps1` 会：检查 Node（本项目要求 >=24；DSH `0.3.0-rc.4` 的 engines 精确按 `^24.22.3 || >=26.13.1` 判断，不满足时警告后继续尝试）与 pnpm；用官方 `npx @deepseek-ai/dsh@0.3.0-rc.4` 从 web 模板创建专属 profile（默认 `counselor`，只初始化不启动）；安装官方 `@tencent-connect/dsh-qqbot@0.5.6`、官方 `@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件 `@counselor/notification-workflow`（本地目录）与专属 Agent preset（`deploy/counselor-preset`）。脚本幂等：重复运行不重建 profile、不重复安装；缺 Node/pnpm/网络时给出明确、可执行的提示。结尾打印仍需你本人完成的步骤（扫码绑定、临时群、群主权限、`config/routes.local.json` 模板等）。
 
-`start.ps1` 启动后进入专属 profile，并用 DSH `--no-open` 避免直接落到 DSH 通用界面；等确认台就绪后自动打开**品牌首页「AI Match Agent · 辅导员工作流智能体」**（默认 `http://127.0.0.1:43110/`），首页的「进入 Agent 对话」链接到 DSH Web UI（默认 `http://127.0.0.1:3080`）。DSH 首次在浏览器打开时需要终端里显示的 token（`start.ps1` 会打印带 token 的地址）。专属 preset「辅导员工作流智能体」是该 profile 的默认 Agent 预设，加载官方 QQ 通道与 `@counselor/notification-workflow` 插件；persona 与选择说明见 [deploy/counselor-preset/README.md](deploy/counselor-preset/README.md)。
+`start.ps1` 启动后进入专属 profile，并用 DSH `--no-open` 避免直接落到 DSH 通用界面；等**本次启动的**确认台就绪后自动打开**品牌首页「AI Match Agent · 辅导员工作流智能体」**（默认 `http://127.0.0.1:43110/`），首页的「进入 Agent 对话」链接到实际 DSH Web UI 地址（默认 `http://127.0.0.1:3080`，`-Port` 时同步变化）。若 Web UI 端口或确认台端口已被占用，脚本会在启动前明确报错退出，不会拉起半成品或打开其他实例的页面；与已有 DSH 共存时用 `-Port` 和 `-ReviewPort` 指定各自的空闲端口（例如 `-Port 3081 -ReviewPort 43111`）。仅安装 SDK、尚未绑定 QQ 时首页标为演示模式；绑定凭据可用后才标为混合模式。DSH 首次在浏览器打开时需要终端里显示的 token（`start.ps1` 会打印带 token 的地址）。专属 preset「辅导员工作流智能体」是该 profile 的默认 Agent 预设，加载官方 QQ 通道与 `@counselor/notification-workflow` 插件；persona 与选择说明见 [deploy/counselor-preset/README.md](deploy/counselor-preset/README.md)。
 
 ### 3.1 环境
 

@@ -62,6 +62,18 @@ export class WorkflowService {
     return this.adapters.get(kind) ?? null;
   }
 
+  /** 仅返回当前可用的适配器类型；已安装 SDK 但尚未绑定凭据的 QQ 适配器不算可用。 */
+  availableAdapterKinds() {
+    return [...this.adapters.values()]
+      .filter((adapter) => {
+        if (!adapter) return false;
+        if (typeof adapter.isAvailable !== 'function') return true;
+        try { return adapter.isAvailable() === true; } catch { return false; }
+      })
+      .map((adapter) => adapter.kind)
+      .filter(Boolean);
+  }
+
   _modeForDeliveries(deliveries) {
     const kinds = [...new Set(deliveries.map((d) => d.adapter))];
     if (kinds.length === 0) return this.adapter?.kind ?? 'mock';

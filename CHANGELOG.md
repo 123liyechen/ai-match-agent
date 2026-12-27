@@ -2,6 +2,13 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## 未发布修复 — onboarding 验收缺陷（2026-12-27，尚未打 tag）
+
+- `setup.ps1`：按 `^24.22.3 || >=26.13.1` 正确判定 Node engines；Node `v26.8.2` 等 26.0–26.13.0 不再误报“满足”。`-DryRun` 创建 profile 分支不再打印已创建。
+- 品牌首页/`/health`：模式与 `simulated` 依据当前真正可用的适配器判断。仅安装官方 QQ SDK、尚未绑定凭据的 `qq` 适配器不再被算作真实能力；干净未绑定首页为「演示模式」，绑定凭据写入后同进程下一次查询即可显示混合模式，无需重启。`/health` 可选回传启动器传入的随机 `instanceId`。
+- `start.ps1`：显式向子进程传递 `DSH_PROFILE`/`DSH_PROFILE_DIR`，避免插件继承外部桌面环境或退回 `desktop` 读取 QQ 适配器；`-ReviewPort` 通过 `COUNSELOR_REVIEW_PORT` 真正传入插件，`-Port` 同步更新首页的 `COUNSELOR_DSH_URL`。启动前检查 Web UI/确认台端口占用或同端口；watcher 只打开 `/health` 同时匹配服务和本次随机实例标识的确认台。`npx` 失败时返回非零退出码且不打开首页。
+- 自动化测试：新增「已安装 SDK 未绑定仍为演示模式、绑定后动态变为混合」与 QQ 适配器可用性单测；全量 **63 项（62 通过 + 1 跳过本机真实路由项）、0 失败**。修复的隔离实跑证据见 [验证记录第 15 节](docs/VERIFICATION.md)。
+
 ## v0.5.0 — 2026-12-27（本地完成，未 push / 未打 tag，待确认）
 
 向后兼容新增：**品牌化 Agent 首页/入口**。一键启动后先看到「AI Match Agent · 辅导员工作流智能体」本地首页，而不是直接落在 DSH 通用界面。运行时工作流（`src/workflow.mjs` 的状态机、守卫与发送逻辑）无变化。

@@ -109,7 +109,7 @@ export async function apply(ctx, config = {}) {
     throw error;
   }
   if (config.startReviewServer !== false) {
-    runtime.ready = startReviewServer({ workflow: service, port, host: '127.0.0.1', logger, dshUrl })
+    runtime.ready = startReviewServer({ workflow: service, port, host: '127.0.0.1', logger, dshUrl, instanceId: process.env.COUNSELOR_REVIEW_INSTANCE || null })
       .then((handle) => {
         runtime.handle = handle;
         logger.info('review_server_started', { url: handle.url, adapters: [...service.adapters.keys()] });
@@ -141,7 +141,7 @@ export async function apply(ctx, config = {}) {
     provider, model: modelName, dataDir, routesFile, port, adapters: [...service.adapters.keys()],
     qqConfigured: describeQqCredentials().configured,
     counselorPrivateTargetConfigured: Boolean(runtime.getCounselorOpenId()),
-    reviewServer: Boolean(runtime.handle), requestedPort: config.reviewPort ?? 43110,
+    reviewServer: Boolean(runtime.handle), requestedPort: port,
     qqGroupIngress: 'deterministic-empty-turn',
   });
 }

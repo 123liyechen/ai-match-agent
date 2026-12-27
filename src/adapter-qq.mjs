@@ -129,6 +129,20 @@ export class QqBotAdapter {
     this._sdkTimeoutApplied = false;
   }
 
+  /**
+   * 只读判断当前是否有可用的绑定凭据，供健康检查/首页模式展示，不发起网络请求。
+   * SDK 已安装但尚未扫码时 adapter 仍保留给后续发送；界面不能把它声称为真实 QQ 模式。
+   */
+  isAvailable() {
+    try {
+      const creds = this.credentialProvider();
+      if (creds && typeof creds.then === 'function') return false;
+      return Boolean(creds && typeof creds.appId === 'string' && creds.appId && typeof creds.appSecret === 'string' && creds.appSecret);
+    } catch {
+      return false;
+    }
+  }
+
   async _ensureBot() {
     let creds;
     try {

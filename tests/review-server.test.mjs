@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { MockAdapter } from '../src/adapter-mock.mjs';
+import { QqBotAdapter } from '../src/adapter-qq.mjs';
 import { startReviewServer } from '../src/review-server.mjs';
 import { makeTempDir, removeTempDir, makeService, prepareDemo, readText, NOTICE_FILE } from './helpers.mjs';
 
@@ -113,6 +114,48 @@ test('品牌首页：模式标注真实、待确认/最近任务只读、空状�
   assert.equal(html.includes('mock:source-upper-office'), false, '首页不暴露源群 id');
   assert.equal(html.includes('mock-source-msg-0001'), false, '首页不暴露源消息 id');
   assert.equal(html.includes(prepared.taskId), false, '首页不暴露内部 task id');
+});
+
+test('品牌首页回归：已安装官方 SDK 但尚未绑定凭据时是演示模式；绑定后才可标为混合', async () => {
+  const dir = makeTempDir('ui-qq-credential-');
+  const { workflow } = makeService({ dir });
+  let credentials = null;
+  // 与真实插件一致：auto 模式先登记 qq 适配器；凭据稍后才能由扫码写入。
+  workflow.adapters.set('qq', new QqBotAdapter({
+    sdk: { QQBot: class FakeSdkOnly { constructor() { throw new Error('仅检查可用性时不应实例化 SDK 客户端'); } } },
+    credentialProvider: () => credentials,
+  }));
+  const running = await startReviewServer({ workflow, port: 0, quiet: true, instanceId: 'test-start-instance' });
+  cleanup.push(async () => { await running.close(); workflow.close(); removeTempDir(dir); });
+  const healthUrl = `${running.url}/health`;
+  const homeUrl = `${running.url}/`;
+
+  let health = await fetch(healthUrl).then((r) => r.json());
+  assert.deepEqual(health.adapters, ['mock'], '未绑定不应把仅加载了 SDK 的 qq 适配器算作可用');
+  assert.equal(health.simulated, true);
+  assert.equal(health.mode, 'mock');
+  assert.equal(health.instanceId, 'test-start-instance', '启动器按实例标识确认是自己的确认台');
+  let html = await fetch(homeUrl).then((r) => r.text());
+  assert.match(html, /演示模式 · 本地模拟，不连接真实 QQ/);
+  assert.doesNotMatch(html, /混合模式|含真实 QQ 发送|真实 QQ 模式/);
+
+  // 无需重启：绑定写入凭据后，同一适配器对象下一次健康检查/渲染即反映真实可用能力。
+  credentials = { appId: '1900000001', appSecret: 'local-test-secret' };
+  health = await fetch(healthUrl).then((r) => r.json());
+  assert.deepEqual(health.adapters, ['mock', 'qq']);
+  assert.equal(health.simulated, false);
+  assert.equal(health.mode, 'mock+qq');
+  assert.equal(health.instanceId, 'test-start-instance');
+  html = await fetch(homeUrl).then((r) => r.text());
+  assert.match(html, /混合模式 · 含真实 QQ 发送/);
+
+  // 绑定被撤销或读取凭据异常时，也不能继续宣称真实/混合模式。
+  credentials = null;
+  health = await fetch(healthUrl).then((r) => r.json());
+  assert.deepEqual(health.adapters, ['mock']);
+  assert.equal(health.simulated, true);
+  html = await fetch(homeUrl).then((r) => r.text());
+  assert.match(html, /演示模式 · 本地模拟，不连接真实 QQ/);
 });
 
 test('确认页拒绝未保存的修改；保存后版本+1、旧链接失效，重新确认才发送修订版本', async () => {

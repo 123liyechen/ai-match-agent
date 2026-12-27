@@ -130,7 +130,7 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 
 本作品开发过程中使用 DeepSeek Harness 中的 AI 编程助手参与需求梳理、方案讨论、代码实现、测试编写和文档整理；团队负责需求与范围决策、真实 QQ 群的授权、真实验收和最终提交。所有代码和验证结果以仓库内容及 [VERIFICATION.md](VERIFICATION.md) 为准。
 
-v0.4.0 的一键脚本与专属 profile/preset（本次打包/入口新能力）在 Claude Code 中完成；DSH profile/preset/bundle 的格式依据官方 npm 已发布包（`@deepseek-ai/dsh@0.3.0-rc.4`、`@tencent-connect/dsh-qqbot@0.5.6`、`@tencent-connect/qqbot-nodejs@1.1.0`）内的补丁文件与文档核对，未修改 DSH 安装目录或官方插件代码。v0.5.0 的品牌化首页/入口同样在 Claude Code 中完成：首页是本地确认台（回环 HTTP）的只读扩展，未修改 DSH 安装目录或官方插件代码；本机已实测 DSH `0.3.0-rc.4` 安装与启动、首页在 DSH 插件路径下真实渲染（模式=演示、待确认=0、空状态正确），`start.ps1` 的「自动打开首页」动作未在真实 DSH 启动流程中端到端验证。验证口径见 [VERIFICATION.md 第 13 节](VERIFICATION.md)。
+v0.4.0 的一键脚本与专属 profile/preset（本次打包/入口新能力）在 Claude Code 中完成；DSH profile/preset/bundle 的格式依据官方 npm 已发布包（`@deepseek-ai/dsh@0.3.0-rc.4`、`@tencent-connect/dsh-qqbot@0.5.6`、`@tencent-connect/qqbot-nodejs@1.1.0`）内的补丁文件与文档核对，未修改 DSH 安装目录或官方插件代码。v0.5.0 的品牌化首页/入口同样在 Claude Code 中完成：首页是本地确认台（回环 HTTP）的只读扩展，未修改 DSH 安装目录或官方插件代码。原始 v0.5.0 的「自动打开首页」当时未做端到端验证；后续独立验收发现了 Node engines 误判、未绑定被标为混合模式、启动端口冲突/参数未下传等问题，修复与回归见 [VERIFICATION.md 第 15 节](VERIFICATION.md)（包括隔离环境真实启动、演示模式、端口传递和 Edge 自动打开的实测）。真实 QQ 绑定后的展示与真实发送仍未由该回归重新验收。
 
 团队成员名单、具体分工和最终 AI 使用说明以《作品信息表》的填写为准。
 
@@ -146,7 +146,7 @@ v0.4.0 的一键脚本与专属 profile/preset（本次打包/入口新能力）
 ## 11. 提交前待团队核对
 
 - [ ] 团队成员名单、分工、指导老师在《作品信息表》中填写并与本文件口径一致。
-- [x] 一键安装/启动脚本（`scripts/setup.ps1`、`scripts/start.ps1`）与专属 profile/preset（`deploy/counselor-preset`）已补齐；v0.5.0 品牌首页已加，`start.ps1` 启动后第一屏为「AI Match Agent」首页。README 第 3.0 节与本文件第 8 节已写明入口；真实 DSH/QQ 环境完整运行（含扫码绑定、真实发送）仍待评委机器实测。
+- [x] 一键安装/启动脚本（`scripts/setup.ps1`、`scripts/start.ps1`）与专属 profile/preset（`deploy/counselor-preset`）已补齐；v0.5.0 品牌首页已加，`start.ps1` 启动后第一屏为「AI Match Agent」首页。README 第 3.0 节与本文件第 8 节已写明入口；独立验收后的缺陷修复与隔离回归见 VERIFICATION 第 15 节。真实 QQ 群聊的完整验收（含扫码绑定、真实发送）由项目团队在授权临时群完成，公开仓库不复现真实凭据/群数据。
 - [ ] 2–3 分钟演示视频与演示脚本已准备。
 - [ ] 提交包不包含 `data/`、`config/routes.local.json`、真实 OpenID/msg_id、AppSecret、模型 API Key 或本地 profile。
 - [ ] 提交前按 [README](../README.md) 与 [VERIFICATION.md](VERIFICATION.md) 的最新口径再核对一次数字和“已验证/未验证”边界。

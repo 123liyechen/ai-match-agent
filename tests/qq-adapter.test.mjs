@@ -88,6 +88,24 @@ test('QQ 适配器：缺少凭据或目标是 mock 占位符时不实例化/不�
   assert.equal(h.instances.length, 0);
 });
 
+test('QQ 适配器：可用性按实时绑定凭据判断，不把仅安装 SDK 当成已绑定，也不创建网络客户端', () => {
+  const h = sdkHarness();
+  let credentials = null;
+  const adapter = new QqBotAdapter({ sdk: h.sdk, credentialProvider: () => credentials });
+  assert.equal(adapter.isAvailable(), false);
+  assert.equal(h.instances.length, 0);
+  credentials = { appId: '1900000001', appSecret: 'local-test-secret' };
+  assert.equal(adapter.isAvailable(), true);
+  assert.equal(h.instances.length, 0, '检查模式不能建立机器人/发起网络请求');
+  credentials = { appId: '1900000001', appSecret: '' };
+  assert.equal(adapter.isAvailable(), false);
+  credentials = Promise.resolve({ appId: '1900000001', appSecret: 'local-test-secret' });
+  assert.equal(adapter.isAvailable(), false, '无法同步确认的异步凭据不能标为可用');
+  const throwing = new QqBotAdapter({ sdk: h.sdk, credentialProvider: () => { throw new Error('unreadable'); } });
+  assert.equal(throwing.isAvailable(), false);
+  assert.equal(h.instances.length, 0);
+});
+
 test('QQ 适配器：token 预取失败是“未发送的明确失败”，与发送后网络未知区分', async () => {
   const h1 = sdkHarness({ tokenError: new FakeApiError('bad token', 401) });
   const a1 = new QqBotAdapter({ sdk: h1.sdk, credentialProvider: () => ({ appId: '1', appSecret: 's' }) });

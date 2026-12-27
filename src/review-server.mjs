@@ -97,7 +97,7 @@ function statusForError(error) {
  * 本地导员确认台。只监听回环地址；路由令牌是高熵随机值，HTML 不包含任何脚本。
  * 此模块是唯一能触发确认/重试的代码路径；DSH 工具不暴露确认或发送能力。
  */
-export async function startReviewServer({ workflow, host = '127.0.0.1', port = 43110, logger = workflow.logger, quiet = false, dshUrl = 'http://127.0.0.1:3080' } = {}) {
+export async function startReviewServer({ workflow, host = '127.0.0.1', port = 43110, logger = workflow.logger, quiet = false, dshUrl = 'http://127.0.0.1:3080', instanceId = null } = {}) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('确认台只允许监听本机回环地址');
   if (!workflow || typeof workflow.confirmFromReview !== 'function') throw new Error('startReviewServer 需要 WorkflowService');
 
@@ -106,11 +106,13 @@ export async function startReviewServer({ workflow, host = '127.0.0.1', port = 4
       const origin = `http://${req.headers.host || `${host}:${port}`}`;
       const url = new URL(req.url, origin);
       if (url.pathname === '/health' && req.method === 'GET') {
-        const adapters = [...(workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
-        return sendJson(res, 200, { ok: true, service: 'counselor-notification-review', simulated: adapters.length === 1 && adapters[0] === 'mock', mode: adapters.join('+') || null, adapters });
+        const adapters = [...(workflow.availableAdapterKinds?.() ?? workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
+        const health = { ok: true, service: 'counselor-notification-review', simulated: adapters.length === 1 && adapters[0] === 'mock', mode: adapters.join('+') || null, adapters };
+        if (instanceId) health.instanceId = instanceId;
+        return sendJson(res, 200, health);
       }
       if (url.pathname === '/' && req.method === 'GET') {
-        const adapters = [...(workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
+        const adapters = [...(workflow.availableAdapterKinds?.() ?? workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
         const mode = adapters.includes('qq') ? (adapters.includes('mock') ? 'mixed' : 'real') : 'demo';
         const stats = typeof workflow.homeStats === 'function' ? workflow.homeStats({ recentLimit: 6 }) : { pendingCount: 0, recent: [] };
         return sendHtml(res, 200, renderHome({ mode, pendingCount: stats.pendingCount, recent: stats.recent, dshUrl }));
