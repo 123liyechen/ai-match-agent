@@ -56,35 +56,63 @@ QQ 群（官方 dsh-qqbot 已放行）
 
 ## 3. 运行与安装
 
-### 3.0 一键部署与启动（推荐，v0.4.0 新增，v0.5.0 增加品牌首页）
+### 3.0 一键部署与启动（推荐）
 
-在一台干净的 Windows 10/11 电脑上，用仓库自带的脚本完成依赖检查、profile 初始化与插件安装（脚本只做“部署准备”，**不会自动扫码绑定 QQ、自动填 AppSecret、自动同意群权限或发送任何消息**）：
+适用于 Windows 10/11 的 PowerShell。脚本只负责部署和启动，**不会自动扫码绑定 QQ、填 AppSecret、同意群权限或发送消息**。以下命令都要在**仓库根目录**运行。
+
+#### 1. 打开仓库根目录（`cd` 到哪一层）
+
+`cd` 后面填的是**项目根目录**，也就是打开后能同时看到 `README.md`、`package.json` 和 `scripts` 文件夹的那一层；不是 `scripts` 子目录，也不是某个文件或压缩包。把下面示例路径换成你实际解压或 clone 的位置：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # 已有合适 Node/pnpm 时：检查后部署；可加 -DryRun 预览
-powershell -ExecutionPolicy Bypass -File scripts\start.ps1    # 启动专属 profile，进入「辅导员工作流智能体」
+cd 'D:\ai-match-agent'                 # 示例路径；有空格时保留单引号
+Get-ChildItem                          # 应看到 README.md、package.json、scripts
+Get-ChildItem .\scripts                # 应看到 setup.ps1、start.ps1、runtime.ps1
 ```
 
-`setup.ps1` 会：检查 Node（本项目要求 >=24；DSH `0.3.0-rc.4` 的 engines 精确按 `^24.22.3 || >=26.13.1` 判断，不满足时警告后继续尝试）与 pnpm；用官方 `npx @deepseek-ai/dsh@0.3.0-rc.4` 从 web 模板创建专属 profile（默认 `counselor`，只初始化不启动）；安装官方 `@tencent-connect/dsh-qqbot@0.5.6`、官方 `@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件 `@counselor/notification-workflow`（本地目录）与专属 Agent preset（`deploy/counselor-preset`）。脚本幂等：重复运行不重建 profile、不重复安装；缺 Node/pnpm/网络时给出明确、可执行的提示。结尾打印仍需你本人完成的步骤（扫码绑定、临时群、群主权限、`config/routes.local.json` 模板等）。
+也可以用 `Test-Path 'D:\ai-match-agent\scripts\setup.ps1'` 检查，返回 `True` 就说明路径选对了。新打开一个 PowerShell 窗口时，当前目录通常是 `C:\Users\<用户名>`，所以每次新窗口都要先 `cd`；停掉旧实例后在**同一个窗口**重启，则不用重复 `cd`。不在仓库目录时也可直接写脚本绝对路径，例如 `-File 'D:\ai-match-agent\scripts\start.ps1'`。GitHub 下载的 ZIP 要先解压，不要对 ZIP 里的预览路径运行。
 
-**电脑没有 Node/pnpm（或 Node 版本不兼容）？** 可在首次部署时显式加 `-AutoInstall`，把官方便携 Node 与 pnpm 自动装到用户可写目录，不需要管理员权限，不改系统全局 Node：
+#### 2. 首次部署（只做一次）
+
+**不知道电脑有没有 Node/pnpm，或者不确定版本是否合适，直接用带 `-AutoInstall` 的命令：**
 
 ```powershell
-# 省略 -RuntimeDir 时默认装到 %LOCALAPPDATA%\ai-match-agent\runtime
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AutoInstall
+```
 
-# 也可以指定自己想要的本地文件夹（支持空格/中文；含空格时用单引号）
+它会先检测：已有兼容 Node/pnpm 就复用；缺少或 Node 版本不兼容才自动下载官方便携 Node **24.24.0**（校验官方 SHA-256），并用其 npm 安装 pnpm **12.4.2**。默认放到 `%LOCALAPPDATA%\ai-match-agent\runtime`，只影响本次脚本进程的 PATH，**不改系统全局 Node、不需要管理员权限，但需要联网**。本项目/DSH 对 Node 的要求是 `^24.22.3 || >=26.13.1`；已有合适运行时不要重复安装。
+
+想自己指定安装文件夹，可加 `-RuntimeDir`（建议本地固定磁盘、当前用户可写，支持空格和中文）：
+
+```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AutoInstall -RuntimeDir 'D:\ai-match-agent-runtime'
+```
 
+只想先看将执行什么，加 `-DryRun`：不联网、不下载、不写文件。成功自动安装后会登记到 `%LOCALAPPDATA%\ai-match-agent\runtime-location.json`，之后的 `start.ps1` **会自动找到这个目录**，不需要手设环境变量；也可用 `start.ps1 -RuntimeDir 'D:\ai-match-agent-runtime'` 显式指定。`-RuntimeDir` 是本次 `setup.ps1 -AutoInstall` 的安装根目录，脚本只管理其中的 `node\`、`pnpm\`、`.npm-cache\`、`runtime.json`；不能是磁盘根目录，若同名目标不是本脚本管理的会拒绝覆盖。删除/移动该目录后无法启动时，重新运行 `setup.ps1 -AutoInstall` 或指定新目录即可；QQ 凭据、`counselor` profile、路由、台账在其它位置，不会随之删除。
+
+如果已确认已有兼容 Node 和 pnpm，也可以不加 `-AutoInstall`，只运行 `scripts\setup.ps1`。脚本会先预检，再通过官方 `npx @deepseek-ai/dsh@0.3.0-rc.4` 创建专属 `counselor` profile，安装官方 QQ 通道 `@tencent-connect/dsh-qqbot@0.5.6`、`@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件与 `deploy/counselor-preset`。重复运行幂等，不重建已有 profile、不重复下载；安装失败或缺少条件会明确报错并停止，不会假装成功。
+
+#### 3. 启动（以后每次都用）
+
+```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1
 ```
 
-- 自动安装默认使用 Node **24.24.0**（满足 DSH engines）与 pnpm **12.4.2**，可用 `-NodeVersion` / `-PnpmVersion` 调整；Node 从官方 `nodejs.org/dist` 下载，安装前用官方 `SHASUMS256.txt` 做 SHA-256 校验；支持 64 位 x64/ARM64 Windows，需要联网。
-- `-RuntimeDir` 是**本次 `setup.ps1 -AutoInstall` 的安装根目录**；脚本只创建/管理其中的 `node\`、`pnpm\`、`.npm-cache\`、`runtime.json`，若这些目标已存在且不是本脚本管理的文件会拒绝覆盖。不要指向磁盘根目录或放有其它程序文件的 `node`/`pnpm` 子目录；建议当前用户可写的本地固定磁盘。`-DryRun` 只预览计划，不会下载或写文件。
-- 已安装的合适系统 Node/pnpm 会优先/直接复用，只有缺失或不兼容时才下载；重复运行不会重复下载。成功安装后会登记到 `%LOCALAPPDATA%\ai-match-agent\runtime-location.json`，**之后每次 `start.ps1` 自动找到并仅为该进程加入 PATH**，不需要用户设置环境变量。也可显式 `start.ps1 -RuntimeDir 'D:\ai-match-agent-runtime'`。若移动/删除该目录，重新运行 `setup.ps1 -AutoInstall` 或指定新目录即可。
-- 运行时目录只存 Node/pnpm 二进制；QQ 绑定凭据、`counselor` profile、真实路由与 SQLite 台账仍由各自原位置保存，不会因删除/移动便携运行时被删除。
+正常启动会拉起专属 profile，在 `http://127.0.0.1:3080` 启动 DSH 对话页、在 `http://127.0.0.1:43110` 启动确认台，等**本次实例**就绪后自动用默认浏览器打开品牌首页。终端会打印带 token 的 DSH 地址，首次进对话页需要用它；窗口保持打开，按 `Ctrl+C` 才停止。上面的 `-AutoInstall` 只用于首次部署；`start.ps1` 会自动复用已登记的运行时，不会自己重新下载，也无需再运行 `setup.ps1`。
 
-`start.ps1` 启动后进入专属 profile，并用 DSH `--no-open` 避免直接落到 DSH 通用界面；等**本次启动的**确认台就绪后自动打开**品牌首页「AI Match Agent · 辅导员工作流智能体」**（默认 `http://127.0.0.1:43110/`），首页的「进入 Agent 对话」链接到实际 DSH Web UI 地址（默认 `http://127.0.0.1:3080`，`-Port` 时同步变化）。若 Web UI 端口或确认台端口已被占用，脚本会在启动前明确报错退出，不会拉起半成品或打开其他实例的页面；与已有 DSH 共存时用 `-Port` 和 `-ReviewPort` 指定各自的空闲端口（例如 `-Port 3081 -ReviewPort 43111`）。仅安装 SDK、尚未绑定 QQ 时首页标为演示模式；绑定凭据可用后才标为混合模式。DSH 首次在浏览器打开时需要终端里显示的 token（`start.ps1` 会打印带 token 的地址）。专属 preset「辅导员工作流智能体」是该 profile 的默认 Agent 预设，加载官方 QQ 通道与 `@counselor/notification-workflow` 插件；persona 与选择说明见 [deploy/counselor-preset/README.md](deploy/counselor-preset/README.md)。
+**端口冲突怎么办：** `3080` 或 `43110` 被别的程序占用时，脚本会在启动子进程前明确报错退出，**不会 kill 已有程序，也不会错误打开旧实例的页面**。保留已有 DSH，给本次启动换空闲端口即可，不需要手动设环境变量：
+
+```powershell
+# 仅确认台 43110 被占用：换确认台端口（例如已有旧版 DSH 开着时）
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -ReviewPort 43111
+
+# 3080 也被占用：对话页和确认台都换不同的空闲端口
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Port 3081 -ReviewPort 43111
+```
+
+`-ReviewPort` 同时决定新实例真正绑定的确认台端口和自动打开的品牌首页；`-Port` 同时决定 DSH Web UI 端口和首页上「进入 Agent 对话」的链接。若提示新选择的端口也被占用，再换一个 `1–65535` 内未被使用的端口，两者不能相同。
+
+成功启动后，窗口会显示品牌首页地址（默认 `http://127.0.0.1:43110/`，上面示例为 `43111`）和带 token 的 DSH Web UI 地址。仅安装 SDK、尚未绑定 QQ 时首页显示「演示模式」；绑定凭据可用后显示「混合模式」。首页只读；真正提交上级通知在 DSH 对话页完成，发送前仍由导员本人确认。首次扫码绑定、把机器人拉进授权临时群、配置 `config/routes.local.json` 等必须由你本人完成，脚本不代做；专属 preset「辅导员工作流智能体」是默认 Agent 预设，说明见 [deploy/counselor-preset/README.md](deploy/counselor-preset/README.md)。
 
 ### 3.1 环境
 
