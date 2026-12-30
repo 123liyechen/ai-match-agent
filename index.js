@@ -9,6 +9,7 @@ import { DshLlmModel } from './src/model-dsh.mjs';
 import { describeQqCredentials, readQqCounselorOpenIds, readQqCredentials } from './src/qq-credentials.mjs';
 import { formatPrivateApproval } from './src/qq-approval.mjs';
 import { startReviewServer } from './src/review-server.mjs';
+import { RouteBindingManager } from './src/route-binding.mjs';
 import { loadRoutes } from './src/routes.mjs';
 import { createQqGroupIngressGuard } from './src/notice-gate.mjs';
 import { WorkflowService } from './src/workflow.mjs';
@@ -29,7 +30,8 @@ function resolveFromRoot(base, value) {
  */
 export async function apply(ctx, config = {}) {
   const dataDir = resolveFromRoot(ROOT, config.dataDir ?? process.env.COUNSELOR_DATA_DIR ?? 'data');
-  const defaultRoutes = existsSync(join(ROOT, 'config', 'routes.local.json')) ? 'config/routes.local.json' : 'config/routes.json';
+  const localRoutesFile = resolveFromRoot(ROOT, join('config', 'routes.local.json'));
+  const defaultRoutes = existsSync(localRoutesFile) ? 'config/routes.local.json' : 'config/routes.json';
   const routesFile = resolveFromRoot(ROOT, config.routesFile ?? process.env.COUNSELOR_ROUTES_FILE ?? defaultRoutes);
   const routes = loadRoutes(routesFile);
   const operator = config.operator ?? process.env.COUNSELOR_OPERATOR ?? routes.operatorDefault ?? '导员';
@@ -73,6 +75,11 @@ export async function apply(ctx, config = {}) {
   const runtime = {
     handle: null, error: null, ready: null,
     getCounselorOpenId: () => config.counselorOpenId ?? process.env.COUNSELOR_OPENID ?? readQqCounselorOpenIds()[0] ?? null,
+    getAuthorizedCounselorOpenIds: () => {
+      if (config.counselorOpenId) return [String(config.counselorOpenId)];
+      if (process.env.COUNSELOR_OPENID) return [String(process.env.COUNSELOR_OPENID)];
+      return readQqCounselorOpenIds();
+    },
     notifyCounselor: async (taskId) => {
       if (!qqAdapter) throw new Error('真实 QQ 适配器未加载，无法发送私聊确认消息');
       const openid = runtime.getCounselorOpenId();
@@ -85,7 +92,14 @@ export async function apply(ctx, config = {}) {
       return sent;
     },
   };
-  const ingress = createQqGroupIngressGuard({ service, runtime, logger });
+  const routeBinding = new RouteBindingManager({
+    routesFile: localRoutesFile,
+    logger,
+    authorizedSenderIds: () => runtime.getAuthorizedCounselorOpenIds(),
+    onRoutesCommitted: (file) => { service.routesFile = file; },
+  });
+  runtime.routeBinding = routeBinding;
+  const ingress = createQqGroupIngressGuard({ service, runtime, logger, bindingManager: routeBinding });
   runtime.ingress = ingress;
   try {
     if (typeof ctx.on !== 'function') throw new Error('counselor-workflow: DSH ctx.on 不可用，无法注册 QQ 群确定性入口守卫');
@@ -109,7 +123,7 @@ export async function apply(ctx, config = {}) {
     throw error;
   }
   if (config.startReviewServer !== false) {
-    runtime.ready = startReviewServer({ workflow: service, port, host: '127.0.0.1', logger, dshUrl, instanceId: process.env.COUNSELOR_REVIEW_INSTANCE || null })
+    runtime.ready = startReviewServer({ workflow: service, port, host: '127.0.0.1', logger, dshUrl, instanceId: process.env.COUNSELOR_REVIEW_INSTANCE || null, bindingManager: routeBinding })
       .then((handle) => {
         runtime.handle = handle;
         logger.info('review_server_started', { url: handle.url, adapters: [...service.adapters.keys()] });

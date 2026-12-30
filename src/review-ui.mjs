@@ -244,7 +244,7 @@ function pageShell({ title, body, subtitle = '', brand = {} }) {
 </body></html>`;
 }
 
-export function renderHome({ mode = 'demo', pendingCount = 0, recent = [], dshUrl = 'http://127.0.0.1:3080' } = {}) {
+export function renderHome({ mode = 'demo', pendingCount = 0, recent = [], dshUrl = 'http://127.0.0.1:3080', bindingUrl = null } = {}) {
   const modeBadge = mode === 'real'
     ? '<span class="hmode real"><span class="dot"></span>真实 QQ 模式 · 官方机器人</span>'
     : mode === 'mixed'
@@ -273,6 +273,7 @@ export function renderHome({ mode = 'demo', pendingCount = 0, recent = [], dshUr
       <h2>开始使用</h2>
       <div class="home-actions">
         <a class="home-btn primary" href="${escapeHtml(dshUrl)}">进入 Agent 对话 →</a>
+        ${bindingUrl ? `<a class="home-btn" href="${escapeHtml(bindingUrl)}">绑定群聊</a>` : ''}
         <a class="home-btn" href="${escapeHtml(dshUrl)}">提交上级通知</a>
         <a class="home-btn" href="#pending">查看待确认</a>
         <a class="home-btn" href="#recent">查看最近任务</a>
@@ -294,6 +295,139 @@ export function renderHome({ mode = 'demo', pendingCount = 0, recent = [], dshUr
     title: 'AI Match Agent · 辅导员工作流智能体',
     body,
     brand: { name: 'AI Match Agent', sub: '辅导员工作流智能体 · 本地首页' },
+  });
+}
+
+/** 自家网页的首次配置向导：只生成短时绑定码和显示已落盘进度，不发送任何消息。 */
+export function renderBindPage({ csrfToken, scriptNonce }) {
+  const body = `<style>
+.bind-wrap{max-width:1000px;margin:24px auto 0;padding:0 24px;color:#123e39}.bind-hero h1{font-size:clamp(28px,4vw,40px);margin:4px 0 8px}.bind-eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:2px;color:#2e7e71}.bind-lead{color:#48645d;line-height:1.8;margin:0}.bind-panel{margin-top:18px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px 24px;box-shadow:var(--shadow)}.bind-panel h2{font-size:17px;margin:0 0 12px}.bind-btn{font:inherit;font-size:13.5px;font-weight:650;cursor:pointer;border-radius:10px;padding:9px 16px;border:1px solid #a7d2c5;background:#e9f4f0;color:#0d5c54}.bind-btn.primary{background:linear-gradient(180deg,#158174,#0b655d);border-color:transparent;color:#fff}.bind-btn:disabled{opacity:.55;cursor:wait}.bind-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.bind-code{font-family:ui-monospace,Consolas,monospace;font-size:34px;font-weight:750;letter-spacing:7px;color:#0b5f56;background:#e6f4ef;border:1px dashed #79b9aa;border-radius:14px;padding:12px 18px;display:inline-block;user-select:all}.bind-timer{color:#8b5b16;font-weight:650;margin:7px 0 2px}.bind-hint{font-size:13px;color:#596e68;line-height:1.75;margin:9px 0}.bind-cmd{background:#f3f8f5;border:1px solid #d5e6dd;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:13px;line-height:1.7}.bind-cmd code{font-family:ui-monospace,Consolas,monospace;font-weight:650;color:#0b534e;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}.bind-groups{display:grid;gap:8px;margin:10px 0}.bind-group{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:9px 12px;border:1px solid #cfe3da;border-radius:10px;background:#f8fbfa;font-size:13px}.bind-tag{font-size:11.5px;font-weight:700;border-radius:99px;padding:3px 9px;background:#d9f4eb;color:#0a5d45}.bind-tag.target{background:#fff0d7;color:#76500f}.bind-empty{font-size:13px;color:#667a74}.bind-ready{font-size:13px;font-weight:650;color:#0a5d45;margin-top:10px}.bind-msg{font-size:13px;line-height:1.65;border-radius:9px;padding:9px 12px;margin-top:12px;background:#f0f5f3;color:#38534b}.bind-msg.error{background:#fff0ea;color:#943d27}.bind-msg.ok{background:#e6f5ee;color:#0a5d45}[hidden]{display:none!important}
+</style>
+<div class="bind-wrap" id="bindApp" data-csrf="${escapeHtml(csrfToken)}">
+  <section class="bind-hero"><div class="bind-eyebrow">AI MATCH AGENT · 首次配置</div><h1>绑定群聊</h1><p class="bind-lead">在电脑上生成一个短时绑定码，再由授权导员本人在各个 QQ 群里 @新机器人 发送指令。后台只认官方消息里的真实群身份和您的授权身份，不调用模型猜路由。</p></section>
+  <section class="bind-panel">
+    <h2>1. 生成本次绑定码</h2>
+    <p class="bind-hint" id="bindHint">点击后生成 10 分钟有效的绑定码。同一个码可连续绑定多个上级来源群和多个下级目标群。</p>
+    <div id="bindCodeBox" hidden><div class="bind-code" id="bindCode"></div><div class="bind-timer" id="bindTimer"></div></div>
+    <div class="bind-actions"><button class="bind-btn primary" id="bindStart" type="button">生成绑定码</button><button class="bind-btn" id="bindRotate" type="button" hidden>重新生成绑定码</button><button class="bind-btn" id="bindEnd" type="button" hidden>结束本次绑定</button></div>
+    <div class="bind-msg" id="bindMsg" role="status" hidden></div>
+  </section>
+  <section class="bind-panel" id="bindGuide" hidden>
+    <h2>2. 在对应 QQ 群里发送指令</h2>
+    <p class="bind-hint">必须由扫描绑定的授权导员本人账号发送，并真实 @新机器人。每条指令只在它所描述的那个群里发送：群身份取消息实际所在的群，不是文字里写的名称。来源群可以有多个；目标受众只能是下面三种，每种可绑定多个群。</p>
+    <div class="bind-cmd">① 在<b>上级来源群</b>（例如「上级群1」）：<br><code id="bindCmdSource"></code></div>
+    <div class="bind-cmd">② 在<b>本科生目标群</b>（例如「2025级本科生群」）：<br><code id="bindCmdUndergrad"></code></div>
+    <div class="bind-cmd">③ 在<b>研究生目标群</b>（例如「2025级研究生群」）：<br><code id="bindCmdGrad"></code></div>
+    <div class="bind-cmd">④ 在<b>班长目标群</b>（例如「本科生班长群」）：<br><code id="bindCmdCadres"></code></div>
+    <p class="bind-hint">「上级群1」「2025级本科生群」等只是示例群名称，可换成你群里实际使用的名称（1–40 字符、不能与已绑定群重名）。有多个上级群时，在每个群里分别发送 ① 并把末尾名称改成该群名称。绑定后来源群保持静默是设计预期；不需要在群里回复任何内容，也不会在群里刷绑定结果。</p>
+  </section>
+  <section class="bind-panel">
+    <h2>3. 绑定进度</h2>
+    <div class="bind-groups" id="bindGroups"><div class="bind-empty">尚未绑定任何 QQ 群。</div></div>
+    <div class="bind-ready" id="bindReady"></div>
+    <noscript><div class="bind-msg error">此页面需要启用 JavaScript 才能生成绑定码和刷新进度。</div></noscript>
+  </section>
+</div>
+<script nonce="${escapeHtml(scriptNonce)}">
+(function () {
+  'use strict';
+  var csrf = document.getElementById('bindApp').getAttribute('data-csrf');
+  function el(id) { return document.getElementById(id); }
+  var reasons = {
+    invalid_command: '指令格式不正确，请对照页面示例。', invalid_audience: '受众只能是 本科生、研究生、班长。',
+    invalid_name: '群名称须为 1–40 个字符且不能含特殊控制字符。', no_active_binding: '当前没有有效的绑定码，请先点击生成。',
+    expired: '绑定码已过期，请点击重新生成。', invalid_code: '绑定码不正确。',
+    unauthorized_sender: '只有扫描绑定的授权导员本人可以执行绑定，这条指令没有生效。',
+    invalid_group_identity: '无法确认当前群身份。', rate_limited: '错误尝试次数过多，请稍后再试。',
+    group_already_bound: '这个群已经绑定为其他角色，不能重复或改作他用。',
+    name_conflict: '该群名称已被另一个群使用，请换一个容易区分的名称。',
+    routes_unreadable: '现有路由配置无法读取，未修改。', routes_invalid: '现有路由配置校验失败，未修改。',
+    routes_write_failed: '写入路由配置失败，原配置未改。', id_conflict: '群标识冲突，请重试。', internal_error: '绑定失败，原配置未改。'
+  };
+  var state = null;
+  var busy = false;
+  var messageKind = '';
+  function say(text, kind) { var box = el('bindMsg'); box.hidden = !text; box.textContent = text || ''; box.className = 'bind-msg' + (kind ? ' ' + kind : ''); }
+  function audienceLabel(key) { var found = (state && state.audiences || []).filter(function (a) { return a.key === key; })[0]; return found ? found.label : key; }
+  function timeText(seconds) { var s = Math.max(0, Math.floor(seconds)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function setBusy(value) { busy = value; ['bindStart', 'bindRotate', 'bindEnd'].forEach(function (id) { el(id).disabled = value; }); }
+  async function api(path, options) {
+    var response = await fetch(path, Object.assign({ credentials: 'same-origin', headers: { 'Accept': 'application/json' } }, options || {}));
+    var data = {}; try { data = await response.json(); } catch (e) { }
+    if (!response.ok) { throw new Error(data.error || ('请求失败（HTTP ' + response.status + '）')); }
+    return data;
+  }
+  function render(s) {
+    state = s;
+    el('bindCodeBox').hidden = !s.active;
+    el('bindGuide').hidden = !s.active;
+    el('bindStart').hidden = s.active;
+    el('bindRotate').hidden = !s.active;
+    el('bindEnd').hidden = !s.active;
+    if (s.active) {
+      el('bindCode').textContent = s.code;
+      el('bindRotate').textContent = '重新生成绑定码（旧码立即失效）';
+      el('bindCmdSource').textContent = '绑定路由 ' + s.code + ' 来源 上级群1';
+      el('bindCmdUndergrad').textContent = '绑定路由 ' + s.code + ' 目标 本科生 2025级本科生群';
+      el('bindCmdGrad').textContent = '绑定路由 ' + s.code + ' 目标 研究生 2025级研究生群';
+      el('bindCmdCadres').textContent = '绑定路由 ' + s.code + ' 目标 班长 本科生班长群';
+      el('bindHint').textContent = '绑定码只在本机内存保存，过期、重新生成或点击结束后失效；已成功写入的路由不会因此丢失。';
+    } else if (s.expired) {
+      el('bindHint').textContent = '绑定码已过期并失效。已写入的路由仍保留；需要继续绑定其他群时请重新生成。';
+      if (messageKind !== 'ok') { say('绑定码已过期，请重新生成。', 'error'); messageKind = 'error'; }
+    } else if (s.groups.length > 0) {
+      el('bindHint').textContent = '当前没有进行中的绑定码。可以继续生成新码来添加更多群聊；已有路由不受影响。';
+    } else {
+      el('bindHint').textContent = '点击后生成 10 分钟有效的绑定码。同一个码可连续绑定多个上级来源群和多个下级目标群。';
+    }
+    var box = el('bindGroups'); box.textContent = '';
+    if (!s.groups.length) { var empty = document.createElement('div'); empty.className = 'bind-empty'; empty.textContent = '尚未绑定任何 QQ 群。'; box.appendChild(empty); }
+    s.groups.forEach(function (g) {
+      var row = document.createElement('div'); row.className = 'bind-group';
+      var tag = document.createElement('span'); tag.className = 'bind-tag' + (g.kind === 'target' ? ' target' : ''); tag.textContent = g.kind === 'source' ? '上级来源群' : ('目标 · ' + (g.audienceLabel || '未分类'));
+      var name = document.createElement('strong'); name.textContent = g.name;
+      row.appendChild(tag); row.appendChild(name); if (g.kind === 'source') { var tip = document.createElement('span'); tip.textContent = '只接收通知，不会向外发送'; row.appendChild(tip); } box.appendChild(row);
+    });
+    el('bindReady').textContent = s.routesReady ? '✓ 路由已生效：现在可以从上级来源群发送真实通知，由导员本人在私聊或确认页确认后发往下级目标群。' : (s.routesError ? '现有路由文件无效，绑定写入前会报错，不会覆盖。' : '至少绑定 1 个上级来源群和 1 个下级目标群后，真实路由才会生效。');
+    if (s.lastResult) {
+      var r = s.lastResult;
+      if (r.outcome === 'bound') { messageKind = 'ok'; say('已保存并生效：' + (r.role === 'source' ? '上级来源群' : (audienceLabel(r.audience) + '目标群')) + '「' + r.name + '」。', 'ok'); }
+      else if (r.outcome === 'already_bound') { messageKind = 'ok'; say('「' + r.name + '」此前已绑定，无需重复操作。', 'ok'); }
+      else { messageKind = 'error'; say((r.reason === 'expired' ? '' : '未绑定：') + (reasons[r.reason] || '绑定未完成。'), 'error'); }
+    }
+    tick();
+  }
+  function tick() {
+    if (!state || !state.active) { return; }
+    var left = Math.max(0, Math.ceil((Date.parse(state.expiresAt) - Date.now()) / 1000));
+    el('bindTimer').textContent = left > 0 ? ('剩余有效时间 ' + timeText(left)) : '绑定码已过期，正在刷新状态……';
+  }
+  async function refresh(showError) {
+    if (busy) { return; }
+    try { render(await api('/bind/status')); }
+    catch (e) { if (showError) { say('无法读取绑定状态：' + e.message + '。请刷新页面重试。', 'error'); } }
+  }
+  async function action(path, okText) {
+    if (busy) { return; }
+    setBusy(true);
+    try {
+      var body = new URLSearchParams(); body.set('csrf', csrf);
+      var next = await api(path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
+      render(next); if (okText) { messageKind = ''; say(okText, ''); }
+    } catch (e) { messageKind = 'error'; say('操作失败：' + e.message, 'error'); }
+    finally { setBusy(false); }
+  }
+  el('bindStart').addEventListener('click', function () { action('/bind/start', '新的绑定码已生成，请在 10 分钟内按下方指令操作。'); });
+  el('bindRotate').addEventListener('click', function () { action('/bind/start', '已重新生成，旧绑定码立即失效，请使用新的码。'); });
+  el('bindEnd').addEventListener('click', function () { action('/bind/cancel', '本次绑定已结束。已保存的路由保留，可随时生成新码继续添加群聊。'); });
+  refresh(true);
+  setInterval(function () { tick(); refresh(false); }, 1500);
+}());
+</script>`;
+  return pageShell({
+    title: '绑定群聊 · AI Match Agent',
+    body,
+    brand: { name: 'AI Match Agent', sub: '辅导员工作流智能体 · 绑定群聊' },
   });
 }
 

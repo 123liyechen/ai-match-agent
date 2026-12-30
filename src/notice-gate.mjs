@@ -153,31 +153,63 @@ function errorFields(error) {
  * DSH 以 `completed` 关闭空回合，官方 QQ 插件因此不会拿到可发送的 assistant 文本。
  * 非群/未知来源的会话（包括导员的 c2c 确认私聊）原样放行给后续处理器。
  */
-export function createQqGroupIngressGuard({ service, runtime, logger, resolveOrigin = resolveQqSessionOrigin }) {
+export function createQqGroupIngressGuard({ service, runtime, logger, resolveOrigin = resolveQqSessionOrigin, bindingManager = null }) {
   if (!service || typeof service.prepare !== 'function' || typeof service.currentRoutes !== 'function') {
     throw new Error('qq ingress guard 需要 WorkflowService');
   }
   if (!logger) throw new Error('qq ingress guard 需要 logger');
+  if (bindingManager && typeof bindingManager.processInbound !== 'function') throw new Error('qq ingress guard 的 bindingManager 无效');
 
   async function process(payload, origin) {
     const agentId = payload?.agent?.id;
+    const outcomes = [];
+    const normalMessages = [];
+    for (const message of Array.isArray(payload?.messages) ? payload.messages : []) {
+      if (!message || message.role !== 'user') continue;
+      const parsed = parseOfficialQqGroupMessage(message);
+      if (parsed && bindingManager) {
+        let binding;
+        try {
+          binding = await bindingManager.processInbound({ rawText: parsed.rawText, senderId: parsed.senderId, groupOpenid: origin.channelId });
+        } catch (error) {
+          // 绑定流程自身异常也只能静默忽略，绝不能把疑似口令/配置消息交给模型。
+          logger.error('qq_route_binding_failed', errorFields(error));
+          outcomes.push({ outcome: 'error', reason: 'route_binding_failed' });
+          continue;
+        }
+        if (binding) {
+          outcomes.push({
+            outcome: 'route_binding', result: {
+              outcome: binding.outcome, reason: binding.reason ?? null,
+              role: binding.role ?? null, audience: binding.audience ?? null,
+            },
+          });
+          continue;
+        }
+      }
+      normalMessages.push({ message, parsed });
+    }
+    if (normalMessages.length === 0) return outcomes;
+
     let routes;
     try {
       routes = service.currentRoutes();
     } catch (error) {
       logger.warn('qq_group_ignored', { reason: 'routes_unavailable', ...errorFields(error) });
-      return [];
+      return outcomes;
+    }
+    if (bindingManager && typeof bindingManager.isRoutingReady === 'function'
+      && !bindingManager.isRoutingReady(routes) && routes.groups.some((group) => group.adapter === 'qq')) {
+      logger.info('qq_group_ignored', { reason: 'binding_incomplete', groupHash: shortHash(origin.channelId) });
+      return outcomes;
     }
     const source = routes.groups.find((group) => group.kind === 'source' && group.adapter === 'qq' && group.channelId === origin.channelId);
     if (!source) {
       logger.info('qq_group_ignored', { reason: 'not_allowed_source', groupHash: shortHash(origin.channelId) });
-      return [];
+      return outcomes;
     }
 
-    const outcomes = [];
-    for (const message of Array.isArray(payload?.messages) ? payload.messages : []) {
-      if (!message || message.role !== 'user') continue;
-      const parsed = parseOfficialQqGroupMessage(message);
+    for (const { message, parsed } of normalMessages) {
       if (!parsed) {
         logger.info('qq_group_ignored', { reason: 'unrecognized_message_envelope', group: source.id });
         outcomes.push({ outcome: 'ignored', reason: 'unrecognized_message_envelope' });

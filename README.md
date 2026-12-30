@@ -112,7 +112,27 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Port 3081 -ReviewPor
 
 `-ReviewPort` 同时决定新实例真正绑定的确认台端口和自动打开的品牌首页；`-Port` 同时决定 DSH Web UI 端口和首页上「进入 Agent 对话」的链接。若提示新选择的端口也被占用，再换一个 `1–65535` 内未被使用的端口，两者不能相同。
 
-成功启动后，窗口会显示品牌首页地址（默认 `http://127.0.0.1:43110/`，上面示例为 `43111`）和带 token 的 DSH Web UI 地址。仅安装 SDK、尚未绑定 QQ 时首页显示「演示模式」；绑定凭据可用后显示「混合模式」。首页只读；真正提交上级通知在 DSH 对话页完成，发送前仍由导员本人确认。首次扫码绑定、把机器人拉进授权临时群、配置 `config/routes.local.json` 等必须由你本人完成，脚本不代做；专属 preset「辅导员工作流智能体」是默认 Agent 预设，说明见 [deploy/counselor-preset/README.md](deploy/counselor-preset/README.md)。
+成功启动后，窗口会显示品牌首页地址（默认 `http://127.0.0.1:43110/`，上面示例为 `43111`）和带 token 的 DSH Web UI 地址。仅安装 SDK、尚未绑定 QQ 时首页显示「演示模式」；绑定凭据可用后显示「混合模式」。任务列表与最近任务保持只读；真正提交上级通知在 DSH 对话页完成，发送前仍由导员本人确认。首次扫码绑定、把机器人拉进授权临时群必须由你本人完成，脚本不代做；真实群路由可在首页点击「绑定群聊」自动生成，见下一节。专属 preset「辅导员工作流智能体」是默认 Agent 预设，说明见 [deploy/counselor-preset/README.md](deploy/counselor-preset/README.md)。
+
+#### 4. 绑定真实 QQ 群（首次或新增群时）
+
+新机器人在电脑上扫码绑定、并拉进授权的 QQ 测试群后，先在 DSH Web UI 的 QQ 机器人设置中让新机器人能收到群消息（测试阶段可关闭 `requireMention`；至少 `@新机器人` 的消息必须能收到）。然后打开**本项目的品牌首页**（默认 `http://127.0.0.1:43110/`；若用了 `-ReviewPort 43111` 则是 `http://127.0.0.1:43111/`），点击 **「绑定群聊」**：
+
+1. 点「生成绑定码」。页面显示一个 **10 分钟有效**的随机码（如 `K7M4Q9X2`），可反复用于本次配置的多个群；重新生成、点结束或过期后失效。它只保存在本机内存，不写入网页源码或日志。
+2. 由**扫描绑定的授权导员本人 QQ**，在对应群真实 `@新机器人` 并发送下表指令。每条只发在它要绑定的那个群；群身份取官方消息里的真实 `group_openid`，不是文字里的群名。
+
+| 要绑定的群 | 在该群里 @新机器人 发送 |
+|---|---|
+| 上级来源群（可以有多个） | `绑定路由 你的绑定码 来源 上级群1` |
+| 本科生目标群 | `绑定路由 你的绑定码 目标 本科生 2025级本科生群` |
+| 研究生目标群 | `绑定路由 你的绑定码 目标 研究生 2025级研究生群` |
+| 班长目标群 | `绑定路由 你的绑定码 目标 班长 本科生班长群` |
+
+例如绑定码为 `K7M4Q9X2`，就在「上级群1」里发 `@新机器人 绑定路由 K7M4Q9X2 来源 上级群1`。要增加第二个上级来源群，在「上级群2」里发 `@新机器人 绑定路由 K7M4Q9X2 来源 上级群2`；同一个受众也可绑定多个不同群。末尾的群名称只是本机显示用的自定义名称（1–40 字，不能和已绑定群重名），可改成你实际群里叫的名字。
+
+3. 回到首页的绑定页面看进度：每成功一条，页面会出现「上级来源群 / 目标 · 本科生…」状态。程序立即校验并原子写入本机被 `.gitignore` 忽略的 `config/routes.local.json`，当前运行实例热切换到新文件，**不需要重启**；至少绑定一个来源群和一个目标群后显示路由已生效。来源群保持静默是设计预期，不要在来源群等机器人回复，绑定结果只在电脑页面显示。
+
+后台不调用模型解析或授权：绑定码必须正确且未过期，发送者必须是该 profile 的授权导员，群角色只能取上述固定类型，一群只能占一个角色；未授权、错码、过期或格式不对都被静默忽略，也不会进入模型。模型没有改路由的工具。已有合法路由文件中不相关的配置会保留，损坏的路由文件不会被覆盖。若不用向导，也可按下文手工配置 `routes.local.json`；两者使用同一文件，但不要同时编辑。
 
 ### 3.1 环境
 
@@ -168,7 +188,7 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 
 - `demo.mjs` 只写 `data/demo/`，模型是明确标注的 replay 回放，发送是 mock；不连接 QQ、不调用真实模型。
 - `eval-routing`：20/20 是预给定抽取字段上的确定性路由结果，不含模型识别准确率。
-- JavaScript 自动测试当前 **63 项：62 通过 + 1 个需本机 routes.local 的真实路由项跳过**；`plugin.test.mjs` 同时断言守卫注册带 `global:true` 与 `prepend:true`。PowerShell 可能拦截 `npm.ps1/.ps1`，脚本调用请用 `.cmd` 或 Bypass；`package.json` 提供等价脚本 `test`、`test:runtime`、`demo`、`eval:routing`、`review`。`npm run test:runtime`（或直接 `powershell -ExecutionPolicy Bypass -File tests/runtime.ps1`）运行便携运行时离线回归（版本/路径/描述文件/拒绝覆盖），不联网下载。
+- JavaScript 自动测试当前 **69 项：68 通过 + 1 个需本机 routes.local 的真实路由项跳过**；含绑定指令/多来源/安全拒绝/守卫集成/绑定网页 6 项新回归。`plugin.test.mjs` 同时断言守卫注册带 `global:true` 与 `prepend:true`。PowerShell 可能拦截 `npm.ps1/.ps1`，脚本调用请用 `.cmd` 或 Bypass；`package.json` 提供等价脚本 `test`、`test:runtime`、`demo`、`eval:routing`、`review`。`npm run test:runtime`（或直接 `powershell -ExecutionPolicy Bypass -File tests/runtime.ps1`）运行便携运行时离线回归（版本/路径/描述文件/拒绝覆盖），不联网下载。
 - 修改已安装插件文件后，用本机 DSH 的插件管理 `set_plugin(target="include:counselor-notification-workflow", enabled=true)` 重新组装/重载；不要修改 app.asar。
 
 ## 4. 配置模板

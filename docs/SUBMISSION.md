@@ -122,7 +122,7 @@ node scripts/eval-routing.mjs
 node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 ```
 
-真实 QQ 复现需要：在 QQ 开放平台创建/绑定官方机器人；准备授权的临时测试群；群主开放“获取群内全部消息”和目标群“允许机器人主动发言”；用 [README 第 3.0 节](../README.md) 的脚本安装本项目插件与专属 profile，并配置本地路由 `config/routes.local.json`。扫码绑定、AppSecret、群权限与真实 OpenID 均由用户本人完成，脚本不代填、不代扫、不自动发送。
+真实 QQ 复现需要：在 QQ 开放平台创建/绑定官方机器人；准备授权的临时测试群；群主开放“获取群内全部消息”和目标群“允许机器人主动发言”；用 [README 第 3.0 节](../README.md) 的脚本安装本项目插件与专属 profile。真实群路由可通过品牌首页「绑定群聊」向导自动生成：本机生成短时绑定码，由授权导员在对应群 `@新机器人` 发送固定绑定指令，后台按官方信封的真实 `group_openid`、授权 sender 和绑定码校验后原子写入并热加载 `config/routes.local.json`；不调用模型。也可继续手工配置。扫码绑定、AppSecret、群权限与真实 OpenID 均由用户本人完成，脚本不代填、不代扫、不自动发送。
 
 真实路由 OpenID、AppID/AppSecret、模型凭据、SQLite 和日志都不在公开仓库中；不要用真实学生数据或未授权的群做测试。
 

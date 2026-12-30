@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { WorkflowError } from './errors.mjs';
-import { renderErrorPage, renderHome, renderTaskPage } from './review-ui.mjs';
+import { renderBindPage, renderErrorPage, renderHome, renderTaskPage } from './review-ui.mjs';
 
 const MAX_BODY = 512 * 1024;
 
@@ -14,21 +15,23 @@ function securityHeaders(extra = {}) {
   };
 }
 
-function htmlHeaders() {
+function htmlHeaders(nonce = null) {
+  let csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+  if (nonce) csp += `; script-src 'nonce-${nonce}'; connect-src 'self'`;
   return securityHeaders({
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    'Content-Security-Policy': csp,
   });
 }
 
-function sendHtml(res, status, html) {
+function sendHtml(res, status, html, { nonce = null, headers = {} } = {}) {
   if (res.writableEnded) return;
-  res.writeHead(status, htmlHeaders());
+  res.writeHead(status, { ...htmlHeaders(nonce), ...headers });
   res.end(html);
 }
 
-function sendJson(res, status, value) {
-  res.writeHead(status, securityHeaders({ 'Content-Type': 'application/json; charset=utf-8' }));
+function sendJson(res, status, value, headers = {}) {
+  res.writeHead(status, securityHeaders({ 'Content-Type': 'application/json; charset=utf-8', ...headers }));
   res.end(JSON.stringify(value));
 }
 
@@ -97,14 +100,86 @@ function statusForError(error) {
  * 本地导员确认台。只监听回环地址；路由令牌是高熵随机值，HTML 不包含任何脚本。
  * 此模块是唯一能触发确认/重试的代码路径；DSH 工具不暴露确认或发送能力。
  */
-export async function startReviewServer({ workflow, host = '127.0.0.1', port = 43110, logger = workflow.logger, quiet = false, dshUrl = 'http://127.0.0.1:3080', instanceId = null } = {}) {
+export async function startReviewServer({ workflow, host = '127.0.0.1', port = 43110, logger = workflow.logger, quiet = false, dshUrl = 'http://127.0.0.1:3080', instanceId = null, bindingManager = null } = {}) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('确认台只允许监听本机回环地址');
   if (!workflow || typeof workflow.confirmFromReview !== 'function') throw new Error('startReviewServer 需要 WorkflowService');
+  const bindSessionCookie = 'counselor-bind-session';
+  const bindSessions = new Map();
+
+  function timingTextEqual(left, right) {
+    const a = createHash('sha256').update(String(left ?? '')).digest();
+    const b = createHash('sha256').update(String(right ?? '')).digest();
+    return timingSafeEqual(a, b);
+  }
+  function readCookie(req, name) {
+    for (const part of String(req.headers.cookie || '').split(';')) {
+      const at = part.indexOf('=');
+      if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+    }
+    return null;
+  }
+  function loopbackHostAllowed(value) {
+    return /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i.test(String(value || ''));
+  }
+  function currentBindSession(req) {
+    const sid = readCookie(req, bindSessionCookie);
+    if (!sid) return null;
+    const session = bindSessions.get(sid);
+    if (!session) return null;
+    if (Date.now() >= session.expiresAt) { bindSessions.delete(sid); return null; }
+    return { sid, ...session };
+  }
+
+  async function handleBindingRoutes(req, res, url, requestOrigin) {
+    if (!loopbackHostAllowed(req.headers.host)) return sendJson(res, 403, { ok: false, error: '仅允许通过本机回环地址访问绑定页面。' });
+    const originHeader = req.headers.origin;
+    if (originHeader && !timingTextEqual(originHeader, requestOrigin)) return sendJson(res, 403, { ok: false, error: '跨源请求被拒绝。' });
+    if (url.pathname === '/bind' && req.method === 'GET') {
+      const now = Date.now();
+      for (const [key, value] of bindSessions) if (now >= value.expiresAt) bindSessions.delete(key);
+      const sid = randomBytes(32).toString('base64url');
+      const csrfToken = randomBytes(24).toString('base64url');
+      const scriptNonce = randomBytes(16).toString('hex');
+      bindSessions.set(sid, { csrfToken, expiresAt: now + 30 * 60 * 1000 });
+      const html = renderBindPage({ csrfToken, scriptNonce });
+      return sendHtml(res, 200, html, {
+        nonce: scriptNonce,
+        headers: { 'Set-Cookie': `${bindSessionCookie}=${sid}; Path=/bind; HttpOnly; SameSite=Strict; Max-Age=1800` },
+      });
+    }
+    if (!['/bind/status', '/bind/start', '/bind/cancel'].includes(url.pathname)) return sendJson(res, 404, { ok: false, error: '绑定接口不存在。' });
+    const session = currentBindSession(req);
+    if (!session) return sendJson(res, 401, { ok: false, error: '绑定页面会话已失效，请刷新绑定页面。' });
+    if (url.pathname === '/bind/status') {
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: '请求方式不支持。' });
+      return sendJson(res, 200, { ok: true, ...bindingManager.getStatus() });
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: '请求方式不支持。' });
+    if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/x-www-form-urlencoded')) return sendJson(res, 415, { ok: false, error: '绑定请求格式不受支持。' });
+    let body;
+    try { body = await readBody(req); } catch (error) {
+      return sendJson(res, error?.code === 'BODY_TOO_LARGE' ? 413 : 400, { ok: false, error: '请求内容无效。' });
+    }
+    const csrf = new URLSearchParams(body).get('csrf');
+    if (!csrf || !timingTextEqual(csrf, session.csrfToken)) return sendJson(res, 403, { ok: false, error: '页面校验令牌无效，请刷新绑定页面重试。' });
+    try {
+      if (url.pathname === '/bind/start') return sendJson(res, 200, { ok: true, ...bindingManager.begin() });
+      const status = bindingManager.cancel();
+      return sendJson(res, 200, { ok: true, ...status });
+    } catch (error) {
+      logger?.warn?.('binding_ui_action_failed', { code: error?.code ?? 'ERROR', message: String(error?.message ?? error).slice(0, 160) });
+      return sendJson(res, 500, { ok: false, error: '绑定页面操作失败，请稍后重试。' });
+    }
+  }
 
   const handler = async (req, res) => {
     try {
       const origin = `http://${req.headers.host || `${host}:${port}`}`;
       const url = new URL(req.url, origin);
+      if (url.pathname === '/bind' || url.pathname.startsWith('/bind/')) {
+        if (!bindingManager) return sendJson(res, 404, { ok: false, error: '当前实例未启用群聊绑定。' });
+        return await handleBindingRoutes(req, res, url, origin);
+      }
       if (url.pathname === '/health' && req.method === 'GET') {
         const adapters = [...(workflow.availableAdapterKinds?.() ?? workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
         const health = { ok: true, service: 'counselor-notification-review', simulated: adapters.length === 1 && adapters[0] === 'mock', mode: adapters.join('+') || null, adapters };
@@ -115,7 +190,7 @@ export async function startReviewServer({ workflow, host = '127.0.0.1', port = 4
         const adapters = [...(workflow.availableAdapterKinds?.() ?? workflow.adapters?.keys?.() ?? [workflow.adapter?.kind].filter(Boolean))];
         const mode = adapters.includes('qq') ? (adapters.includes('mock') ? 'mixed' : 'real') : 'demo';
         const stats = typeof workflow.homeStats === 'function' ? workflow.homeStats({ recentLimit: 6 }) : { pendingCount: 0, recent: [] };
-        return sendHtml(res, 200, renderHome({ mode, pendingCount: stats.pendingCount, recent: stats.recent, dshUrl }));
+        return sendHtml(res, 200, renderHome({ mode, pendingCount: stats.pendingCount, recent: stats.recent, dshUrl, bindingUrl: bindingManager ? '/bind' : null }));
       }
       if (!url.pathname.startsWith('/r/')) return sendHtml(res, 404, renderErrorPage('页面不存在。', 404));
 
