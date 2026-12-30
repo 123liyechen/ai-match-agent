@@ -277,3 +277,30 @@ node scripts/eval-routing.mjs
 
 - 未用真实 QQ 机器人重新绑定/发送验收本次修复；`isAvailable()` 的凭据存在/缺失动态分支已由单测与真实未绑定启动覆盖，不代表已重新验证真实平台发送。尚未实现首次使用的路由自动发现/配置向导；真实群配置仍是本机忽略文件与导员显式确认的边界。
 - 多轮实时模型质量、真实 QQ 绑定后的首页展示与真实发送仍不在本次缺陷回归范围。
+
+## 16. 可选自动安装便携 Node/pnpm（2026-12-30）
+
+本节验证 `setup.ps1 -AutoInstall [-RuntimeDir <目录>]` 与 `start.ps1` 自动复用；不改通知状态机、模型凭据或真实 QQ 配置。测试只写自建目录 `D:\dsh\ai-match-auto-test`、隔离 `DSH_HOME` 与进程级/测试用 `LOCALAPPDATA`；真实 `%LOCALAPPDATA%\ai-match-agent` 测试结束时不存在，原始 `43110` 进程未停。
+
+### 16.1 离线回归与失败分支
+
+- 新增 `tests/runtime.ps1`（命令 `npm run test:runtime` 或 `powershell -NoProfile -ExecutionPolicy Bypass -File tests/runtime.ps1`）：**通过**。覆盖 Node engines 版本矩阵（24.22.2/24.22.3、26.13.0/26.13.1、25/27/23 等）、默认/自定义目录解析（空格、中文、`%LOCALAPPDATA%`）、拒绝盘符根、runtime.json 与 locator 往返、没有真实二进制时不改 PATH、无效版本在下载前拒绝、已存在的非托管 `node\` 目录被拒绝且用户文件保留。
+- 三份 PowerShell 脚本为 UTF-8 BOM 且 Windows PowerShell 5.1 Parser 语法错误 0。真实 `%LOCALAPPDATA%\ai-match-agent` 未生成；隔离测试用 `LOCALAPPDATA` 才写 locator。
+- 最小 PATH（仅 System32 等，无 Node/npm/pnpm）且未指定 `-AutoInstall`：exit 1，明确提示缺 npx 并告知可用 `-AutoInstall`，未安装/写文件。只给 `-RuntimeDir` 不给 `-AutoInstall`：exit 1 明确说明用途。`-AutoInstall -RuntimeDir <未由本脚本管理的已有目录>`：exit 1 报「目标目录已存在且不是本脚本管理的 Node 运行时」，保留其 `keep.txt`，未覆盖。
+- 无 Node/npm/pnpm 的 PATH 下 `setup.ps1 -AutoInstall -RuntimeDir ... -DryRun`：exit 0，只打印将下载 Node 24.24.0、校验 SHA-256、用 npm 安装 pnpm 12.4.2 到指定路径的计划；runtimeDir/DSH_HOME 均未创建，未联网下载。
+
+### 16.2 真实下载、校验与指定目录安装
+
+- 官方 `https://nodejs.org/dist/index.json` 查到最新 24.x LTS 为 v24.24.0；正式安装前读取官方 `SHASUMS256.txt` 并对 `node-v24.24.0-win-x64.zip`（约 37.9 MB）校验 SHA-256 后解压。实际便携安装到带空格与中文的 `D:\dsh\ai-match-auto-test\My Runtime 运行环境`：`node.exe --version` = v24.24.0，pnpm 由其自带 npm 安装，`pnpm.cmd --version` = 12.4.2；`runtime.json` 记录了版本与路径，locator 指向测试目录。重复调用 runtime 安装函数 0.9 s 完成、直接复用，不重复下载。
+- **从零自动安装入口实跑**：移走测试 locator、指定第二个带空格的自定义目录 `D:\dsh\ai-match-auto-test\Fresh Auto Installed Dir`，PATH 仅 System32 等，有隔离但已存在的 `DSH_HOME`。`setup.ps1 -AutoInstall -RuntimeDir <第二个目录>` **exit 0，64.8 s**：输出 Node v24.24.0 已自动安装、满足 engines；pnpm 12.4.2 已自动安装；随后 DSH CLI 0.3.0-rc.4 正常、复用已有隔离 counselor profile、依赖操作幂等完成。结果目录含 `node\`、`pnpm\`、`.npm-cache\`、`runtime.json`，locator 更新到第二个目录。首次实现遇到 Windows PowerShell 把 npm 的 stderr `notice` 当终止错误，已改为检查真实退出码后重测通过。
+- 使用已登记的托管运行时跑完整 `setup.ps1 -AutoInstall -RuntimeDir <第一个目录>`：exit 0（259.5 s，含首次下载 DSH/QQ 包并创建隔离 counselor profile），证明已登记运行时被自动识别：Node v24.24.0、pnpm 路径指向自定义目录，后续重复运行幂等。
+
+### 16.3 最小 PATH 的后续启动（不需重复设置环境变量）
+
+- 清空继承的 `DSH_HOME` 后仅设为隔离值、`LOCALAPPDATA` 指向测试目录、PATH 仍只有 System32 等；只运行 `scripts\start.ps1 -Port 3090 -ReviewPort 43112`，用户无需手动 PATH/版本参数。输出显示「使用已登记的便携运行时」；随后实际 Node 进程 PID34244 的 `ExecutablePath` 为 `...\My Runtime 运行环境\node\node.exe`，监听 3090/43112（原始 43110 保持）。`/health` 200：`ok:true, simulated:true, mode:"mock", adapters:["mock"]`；真实首页 200 显示演示模式、空状态、对话链接正确指向 3090。Edge 历史的测试 URL `http://127.0.0.1:43112/` 新增本次 12:59:45 访问，验证自动打开。
+- 第二个自动安装目录生效后，locator 指向 `Fresh Auto Installed Dir`；再次同命令启动，输出「使用已登记的便携运行时：...\Fresh Auto Installed Dir」，新 Node 进程 PID32064 的 `ExecutablePath` 确为该目录的 `node.exe`，`/health` 200 `simulated:true, mode:"mock"`。测试后已停止两个隔离实例，仅原始 43110 监听保留。测试工具环境日志出现一条 DSH 自己创建临时 spill 目录的 EPERM 噪声，但监听、页面和插件均正常。
+
+### 16.4 边界
+
+- 实际自动下载只在 Windows x64 上验证；ARM64 分支按官方架构命名实现但未在 ARM 设备实跑。未人为模拟下载中断/磁盘满/杀毒删除的每种失败；下载失败、哈希不匹配、版本校验、非托管目录和无权限错误路径均有明确 throw，失败时不会写入可用运行时标记。代理/企业 TLS 环境取决于系统 PowerShell 下载能力。
+- 运行时目录仅保存 Node/pnpm 与安装缓存；真实用户配置/QQ 绑定/路由/台账仍不在该目录。`start.ps1` 本身不下载，必须先完成 `setup.ps1 -AutoInstall`。本轮没有发真实 QQ 消息或调用模型。

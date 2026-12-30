@@ -20,6 +20,10 @@
 .PARAMETER ReviewPort
   本项目内嵌回环确认台端口（默认 43110，与 README 一致）。
 
+.PARAMETER RuntimeDir
+  可选：setup.ps1 -AutoInstall 指定的便携 Node/pnpm 根目录。省略时自动读取
+  用户级登记文件；找到可用托管 Node 时仅为本次启动加入 PATH。
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\start.ps1
   powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Port 8080
@@ -31,11 +35,40 @@ param(
   [ValidateRange(0, 65535)]
   [int]$Port = 0,
   [ValidateRange(1, 65535)]
-  [int]$ReviewPort = 43110
+  [int]$ReviewPort = 43110,
+  [string]$RuntimeDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'runtime.ps1')
+
+# 自动安装的便携运行时只在本进程 PATH 生效；用户无需为后续启动手动修改环境变量。
+if ($RuntimeDir) {
+  $RuntimeRoot = Resolve-AiMatchRuntimeDir -RuntimeDir $RuntimeDir
+  $managedRuntime = Read-AiMatchRuntimeInfo -RuntimeDir $RuntimeRoot
+  if (-not $managedRuntime) {
+    throw "指定的运行时目录没有已安装的托管运行时：$RuntimeRoot。请先运行 setup.ps1 -AutoInstall -RuntimeDir `"$RuntimeDir`"。"
+  }
+  if (-not (Enable-AiMatchRuntime -Info $managedRuntime)) {
+    throw "指定的运行时目录缺少可用的 Node/pnpm 文件：$RuntimeRoot。请重新运行 setup.ps1 -AutoInstall -RuntimeDir 修复。"
+  }
+  Write-Host "  使用指定的便携运行时：$RuntimeRoot" -ForegroundColor DarkGray
+} else {
+  $managedRuntime = Read-AiMatchRuntimeInfo
+  if ($managedRuntime) {
+    if (Enable-AiMatchRuntime -Info $managedRuntime) {
+      Write-Host "  使用已登记的便携运行时：$($managedRuntime.runtimeDir)" -ForegroundColor DarkGray
+    } else {
+      Write-Warning "已登记的便携运行时不可用（可能被移动或删除）：$($managedRuntime.runtimeDir)。将尝试使用系统 Node；可重新运行 setup.ps1 -AutoInstall 修复。"
+    }
+  } else {
+    $locator = Read-AiMatchJsonFile -Path (Get-AiMatchRuntimeLocatorFile)
+    if ($locator -and $locator.runtimeDir -and -not (Test-Path -LiteralPath ([string]$locator.runtimeDir))) {
+      Write-Warning "已登记的便携运行时目录不存在：$($locator.runtimeDir)。将尝试使用系统 Node；可重新运行 setup.ps1 -AutoInstall 修复。"
+    }
+  }
+}
 
 $npx = $null
 foreach ($candidate in @('npx.cmd', 'npx')) {

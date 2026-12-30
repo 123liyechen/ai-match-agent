@@ -31,9 +31,21 @@
 .PARAMETER DryRun
   只打印将要执行的命令，不真正执行。
 
+.PARAMETER AutoInstall
+  缺少兼容的 Node/npx 或 pnpm 时，自动下载官方便携 Node（校验 SHA-256）
+  并在用户级目录安装 pnpm；不改系统全局 Node、不需要管理员权限。需要网络。
+
+.PARAMETER RuntimeDir
+  便携 Node/pnpm 的安装根目录，只能与 -AutoInstall 一起用于安装；默认
+  %LOCALAPPDATA%\ai-match-agent\runtime。支持含空格的绝对路径。
+
+.PARAMETER NodeVersion / PnpmVersion
+  自动安装使用的版本；默认 Node 24.24.0（满足 DSH engines）与 pnpm 12.4.2。
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -DryRun
+  powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AutoInstall -RuntimeDir 'D:\ai-match-agent-runtime'
 #>
 [CmdletBinding()]
 param(
@@ -42,6 +54,10 @@ param(
   [string]$QqbotVersion = '0.5.6',
   [string]$SdkVersion = '1.1.0',
   [string]$Registry = '',
+  [switch]$AutoInstall,
+  [string]$RuntimeDir = '',
+  [string]$NodeVersion = '24.24.0',
+  [string]$PnpmVersion = '12.4.2',
   [switch]$DryRun
 )
 
@@ -49,17 +65,23 @@ $ErrorActionPreference = 'Stop'
 
 # ---- 仓库根目录（本脚本位于 <repo>\scripts 下）----
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'runtime.ps1')
+
+if ($RuntimeDir -and -not $AutoInstall) { throw '-RuntimeDir 仅用于 -AutoInstall 时指定便携 Node/pnpm 的安装根目录；已有目录请在 start.ps1 中使用 -RuntimeDir。' }
+$RuntimeRoot = Resolve-AiMatchRuntimeDir -RuntimeDir $RuntimeDir
+if ($RuntimeDir) {
+  $savedRuntime = Read-AiMatchRuntimeInfo -RuntimeDir $RuntimeRoot
+} else {
+  $savedRuntime = Read-AiMatchRuntimeInfo
+  if ($savedRuntime -and $savedRuntime.runtimeDir) { $RuntimeRoot = [string]$savedRuntime.runtimeDir }
+}
+if ($savedRuntime) {
+  if (Enable-AiMatchRuntime -Info $savedRuntime) { Write-Host "    发现已登记的便携运行时：$RuntimeRoot" }
+}
 
 function Write-Step { param([string]$Text) Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
 function Write-Ok   { param([string]$Text) Write-Host "    [OK] $Text" -ForegroundColor Green }
 function Write-Info { param([string]$Text) Write-Host "    $Text" }
-
-# ---- 解析 npx（兼容 Windows PowerShell 5.1 与 PowerShell 7）----
-$script:NpxCmd = $null
-foreach ($candidate in @('npx.cmd', 'npx')) {
-  $c = Get-Command $candidate -ErrorAction SilentlyContinue
-  if ($c) { $script:NpxCmd = $c.Source; break }
-}
 
 function Invoke-Dsh {
   param(
@@ -84,41 +106,112 @@ function Invoke-Dsh {
 # ================= 1. 预检 =================
 Write-Step "1/5 预检环境"
 
-if (-not $script:NpxCmd) {
-  throw "未找到 npx。请先安装 Node.js（含 npm）：https://nodejs.org/ ，并把 node、npm 加入 PATH。"
+# ---- 解析 npx（兼容 Windows PowerShell 5.1 与 PowerShell 7）----
+$script:NpxCmd = $null
+foreach ($candidate in @('npx.cmd', 'npx')) {
+  $c = Get-Command $candidate -ErrorAction SilentlyContinue
+  if ($c) { $script:NpxCmd = $c.Source; break }
 }
 
-# Node 版本：本项目要求 >=24；DSH 0.3.0-rc.4 的 engines 为 ^24.22.3 || >=26.13.1。
 $node = Get-Command node -ErrorAction SilentlyContinue
-if (-not $node) { throw "未找到 node。请先安装 Node.js（含 npm）。" }
-$nodeRaw = (& $node.Source --version 2>&1 | Out-String).Trim()
-if ($nodeRaw -notmatch '^v?(\d+)\.(\d+)\.(\d+)') { throw "无法解析 node 版本：$nodeRaw" }
-$nMajor = [int]$Matches[1]; $nMinor = [int]$Matches[2]; $nPatch = [int]$Matches[3]
-if ($nMajor -lt 24) {
-  throw "本项目要求 Node >= 24（使用内置 node:sqlite）。当前为 $nodeRaw，请先升级 Node.js。"
+$nodeRaw = if ($node) { ((& $node.Source --version 2>&1 | Out-String).Trim()) } else { '' }
+$satisfiesDsh = [bool]($nodeRaw -match '^v?\d+\.\d+\.\d+' -and (Test-AiMatchDshNodeVersion -Version $nodeRaw))
+$plannedNode = $false
+$installedNodeNow = $false
+
+# 自动模式：缺少 Node/npx，或系统 Node 不满足 DSH engines 时，使用用户级便携运行时。
+if ($AutoInstall -and (-not $node -or -not $script:NpxCmd -or -not $satisfiesDsh)) {
+  if ($DryRun) {
+    Write-Info "[dry-run] 缺少兼容的 Node/npx；将下载官方便携 Node v$NodeVersion（SHA-256 校验）到 $RuntimeRoot\node"
+    $script:NpxCmd = Join-Path $RuntimeRoot 'node\npx.cmd'
+    $nodeRaw = "v$NodeVersion（计划中的托管版本）"
+    $satisfiesDsh = $true
+    $plannedNode = $true
+  } else {
+    Write-Info "当前 Node/npx 缺失或版本不兼容；自动安装官方便携 Node v$NodeVersion 到 $RuntimeRoot\node ……"
+    $installedNode = Install-AiMatchPortableNode -RuntimeDir $RuntimeRoot -Version $NodeVersion
+    $savedRuntime = Save-AiMatchRuntimeDescriptor -RuntimeDir $RuntimeRoot -NodeInfo $installedNode -PnpmInfo $null
+    [void](Enable-AiMatchRuntime -Info $savedRuntime)
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    $script:NpxCmd = $null
+    foreach ($candidate in @('npx.cmd', 'npx')) {
+      $c = Get-Command $candidate -ErrorAction SilentlyContinue
+      if ($c) { $script:NpxCmd = $c.Source; break }
+    }
+    if (-not $node -or -not $script:NpxCmd) { throw "便携 Node 已安装到 $RuntimeRoot\node，但没有找到 node/npx，请检查目录权限与 PATH 拼接。" }
+    $nodeRaw = ((& $node.Source --version 2>&1 | Out-String).Trim())
+    $satisfiesDsh = Test-AiMatchDshNodeVersion -Version $nodeRaw
+    if (-not $satisfiesDsh) { throw "便携 Node 安装后版本仍不兼容：$nodeRaw" }
+    $installedNodeNow = $true
+    Write-Ok "Node $nodeRaw 已自动安装到 $($installedNode.dir)"
+  }
 }
-# DSH engines: ^24.22.3 || >=26.13.1. 不能把 26.0–26.13.0 或 25.x 当作满足。
-$satisfiesDsh = (
-  ($nMajor -eq 24 -and ($nMinor -gt 22 -or ($nMinor -eq 22 -and $nPatch -ge 3))) -or
-  ($nMajor -gt 26) -or
-  ($nMajor -eq 26 -and ($nMinor -gt 13 -or ($nMinor -eq 13 -and $nPatch -ge 1)))
-)
-if ($satisfiesDsh) {
+
+if (-not $plannedNode) {
+  if (-not $script:NpxCmd) {
+    throw "未找到 npx。请先安装 Node.js（含 npm）：https://nodejs.org/ ，并把 node、npm 加入 PATH；或加 -AutoInstall 自动下载到用户级目录。"
+  }
+  if (-not $node) {
+    throw "未找到 node。请先安装 Node.js（含 npm）；或加 -AutoInstall 自动下载到用户级目录。"
+  }
+  if ($nodeRaw -notmatch '^v?(\d+)\.(\d+)\.(\d+)') { throw "无法解析 node 版本：$nodeRaw" }
+  $nMajor = [int]$Matches[1]; $nMinor = [int]$Matches[2]; $nPatch = [int]$Matches[3]
+  if ($nMajor -lt 24) {
+    throw "本项目要求 Node >= 24（使用内置 node:sqlite）。当前为 $nodeRaw，请升级 Node.js，或用 -AutoInstall 安装受管便携运行时。"
+  }
+  if ($satisfiesDsh) {
+    Write-Ok "Node $nodeRaw 满足 DSH engines（^24.22.3 || >=26.13.1）"
+  } else {
+    Write-Warning "Node $nodeRaw 不满足 DSH 0.3.0-rc.4 的 engines（^24.22.3 || >=26.13.1），npm 可能打印 engines 警告；建议改用 24.22.3 及以上的 24.x，或升级到 26.13.1 及以上。本次仍尝试继续；建议加 -AutoInstall 自动安装兼容的便携 Node。"
+  }
+} elseif (-not $installedNodeNow -and -not $DryRun) {
   Write-Ok "Node $nodeRaw 满足 DSH engines（^24.22.3 || >=26.13.1）"
-} else {
-  Write-Warning "Node $nodeRaw 不满足 DSH 0.3.0-rc.4 的 engines（^24.22.3 || >=26.13.1），npm 可能打印 engines 警告；建议改用 24.22.3 及以上的 24.x，或升级到 26.13.1 及以上。本脚本仍会尝试继续。"
 }
 
 # pnpm：dsh plugin 内部转发到 pnpm。
 $pnpm = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
 if (-not $pnpm) { $pnpm = Get-Command pnpm -ErrorAction SilentlyContinue }
+$plannedPnpm = $false
+$installedPnpm = $null
 if (-not $pnpm) {
-  throw "未找到 pnpm。dsh plugin 依赖 pnpm，请先安装：npm install -g pnpm（或 corepack enable && corepack prepare pnpm@latest --activate）。"
+  if ($AutoInstall) {
+    $plannedPnpmPath = Join-Path (Join-Path $RuntimeRoot 'pnpm') 'pnpm.cmd'
+    if ($DryRun) {
+      Write-Info "[dry-run] 未找到 pnpm；将用 npm 安装 pnpm@$PnpmVersion 到 $RuntimeRoot\pnpm"
+      $plannedPnpm = $true
+    } else {
+      Write-Info "未找到 pnpm；自动安装 pnpm@$PnpmVersion 到 $RuntimeRoot\pnpm ……"
+      $npmForInstall = $null
+      if ($node) {
+        $siblingNpm = Join-Path (Split-Path -Parent $node.Source) 'npm.cmd'
+        if (Test-Path -LiteralPath $siblingNpm -PathType Leaf) { $npmForInstall = $siblingNpm }
+      }
+      if (-not $npmForInstall) {
+        $foundNpm = Get-Command npm.cmd -ErrorAction SilentlyContinue
+        if ($foundNpm) { $npmForInstall = $foundNpm.Source }
+      }
+      $nodeInfoForPnpm = [pscustomobject]@{ dir = (Split-Path -Parent $node.Source); npmCmd = $npmForInstall }
+      $installedPnpm = Install-AiMatchPortablePnpm -RuntimeDir $RuntimeRoot -Version $PnpmVersion -NodeInfo $nodeInfoForPnpm
+      $savedRuntime = Save-AiMatchRuntimeDescriptor -RuntimeDir $RuntimeRoot -NodeInfo $null -PnpmInfo $installedPnpm
+      [void](Enable-AiMatchRuntime -Info $savedRuntime)
+      $pnpm = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
+      if (-not $pnpm) { throw "便携 pnpm 已安装到 $($installedPnpm.dir)，但没有找到 pnpm.cmd。" }
+      Write-Ok "pnpm $($installedPnpm.version) 已自动安装到 $($installedPnpm.dir)"
+    }
+  } else {
+    throw "未找到 pnpm。dsh plugin 依赖 pnpm，请先安装：npm install -g pnpm（或 corepack enable && corepack prepare pnpm@latest --activate）；或加 -AutoInstall 自动安装到用户级目录。"
+  }
 }
-Write-Ok "pnpm 可用：$($pnpm.Source)"
+if ($plannedPnpm) { Write-Info "[dry-run] 将使用便携 pnpm：$plannedPnpmPath" }
+elseif (-not $installedPnpm) { Write-Ok "pnpm 可用：$($pnpm.Source)" }
 
-$npmRegistry = (& npm config get registry 2>&1 | Out-String).Trim()
-Write-Info "npm 源：$npmRegistry"
+$npmForRegistry = Get-Command npm.cmd -ErrorAction SilentlyContinue
+if ($npmForRegistry) {
+  $npmRegistry = (& $npmForRegistry.Source config get registry 2>&1 | Out-String).Trim()
+  Write-Info "npm 源：$npmRegistry"
+} elseif ($DryRun) {
+  Write-Info "npm 源：将在 Node 自动安装后读取（dry-run 跳过）"
+}
 
 # ================= 2. 校验 DSH CLI =================
 Write-Step "2/5 校验 DSH CLI（首次运行 npx 会下载 DSH 及其依赖，可能耗时数分钟，请耐心等待）"
@@ -183,6 +276,10 @@ Write-Host "  6) 创建本机路由模板 config\routes.local.json（参考 conf
 Write-Host "  7) 离线演示（不连 QQ、不调真实模型）： node scripts\demo.mjs"
 Write-Host "  8) 运行测试： node --test --test-isolation=none --test-reporter=spec tests\*.test.mjs"
 Write-Host ""
+if (-not $DryRun -and (Test-Path -LiteralPath (Join-Path $RuntimeRoot 'runtime.json'))) {
+  Write-Host "便携运行时目录：$RuntimeRoot" -ForegroundColor DarkGray
+  Write-Host "  start.ps1 会自动读取并加入本次进程的 PATH，无需手动修改环境变量。" -ForegroundColor DarkGray
+}
 Write-Host "Web UI（Agent 入口）：http://127.0.0.1:3080    本机确认台：http://127.0.0.1:43110" -ForegroundColor Cyan
 if ($DryRun) {
   Write-Host ""

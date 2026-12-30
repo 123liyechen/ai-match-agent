@@ -2,6 +2,13 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## 未发布功能 — 可选自动安装便携 Node/pnpm（2026-12-30，尚未打 tag）
+
+- `setup.ps1 -AutoInstall`：当系统缺少 Node/npx、或 Node 不满足 DSH engines、或缺少 pnpm 时，自动补齐用户级运行时。默认下载官方 **Node 24.24.0** 便携包（按架构选择 win-x64/arm64，使用官方 `SHASUMS256.txt` 做 SHA-256 校验），解压验证后安装 pnpm **12.4.2**；只修改当前进程 PATH，不改系统全局 Node、不需要管理员权限。已有兼容系统运行时直接复用；重复运行/已安装的托管运行时复用不重下载。
+- 新增 `-RuntimeDir`（配合 `setup.ps1 -AutoInstall`）：可指定任意当前用户可写的本地安装根目录，支持空格/中文/环境变量，省略时默认 `%LOCALAPPDATA%\ai-match-agent\runtime`。脚本只管理其中的 `node/`、`pnpm/`、`.npm-cache/`、`runtime.json`；拒绝磁盘根目录，遇到非本脚本管理的同名目录会报错且不覆盖用户文件。`-DryRun` 只显示安装计划，不下载、不写文件。
+- 登记与后续启动：成功后写 `%LOCALAPPDATA%\ai-match-agent\runtime-location.json`（可被自定义 `LOCALAPPDATA` 隔离）；`start.ps1` 自动读取便携 Node/pnpm 并仅为本次进程加入 PATH，也可 `start.ps1 -RuntimeDir` 显式指定。启动脚本自身不会自动安装，仍需先用过 `setup.ps1 -AutoInstall`。QQ 凭据/profile/真实路由/SQLite 与运行时目录分离。
+- 新增 `scripts/runtime.ps1` 与 `tests/runtime.ps1`（离线回归，`npm run test:runtime`）；Windows PowerShell 5.1 的 npm stderr notice 不被误判为安装失败。实际下载/校验/安装与最小 PATH 重启验证见 [验证记录第 16 节](docs/VERIFICATION.md)。
+
 ## 未发布修复 — onboarding 验收缺陷（2026-12-27，尚未打 tag）
 
 - `setup.ps1`：按 `^24.22.3 || >=26.13.1` 正确判定 Node engines；Node `v26.8.2` 等 26.0–26.13.0 不再误报“满足”。`-DryRun` 创建 profile 分支不再打印已创建。

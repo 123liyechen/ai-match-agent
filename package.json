@@ -37,6 +37,7 @@
   },
   "scripts": {
     "test": "node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs",
+    "test:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/runtime.ps1",
     "review": "node scripts/review-server.mjs",
     "demo": "node scripts/demo.mjs",
     "eval:routing": "node scripts/eval-routing.mjs"

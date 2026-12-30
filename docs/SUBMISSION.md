@@ -126,6 +126,8 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 
 真实路由 OpenID、AppID/AppSecret、模型凭据、SQLite 和日志都不在公开仓库中；不要用真实学生数据或未授权的群做测试。
 
+**没有预装 Node/pnpm 的评审电脑**：首次部署可在仓库根目录加 `-AutoInstall`（可配合 `-RuntimeDir '<本地可写目录>'`）自动下载官方 SHA-256 校验的便携 Node 与 pnpm 到用户级目录，不修改系统全局 Node、不需要管理员权限；成功登记后后续 `start.ps1` 自动复用该运行时，无需手设 PATH。该功能需要网络，`-DryRun` 只预览。详见 [README 第 3.0 节](../README.md) 与 [VERIFICATION 第 16 节](VERIFICATION.md)；QQ 扫码/授权仍必须用户本人完成。
+
 ## 9. AI 使用与团队贡献说明
 
 本作品开发过程中使用 DeepSeek Harness 中的 AI 编程助手参与需求梳理、方案讨论、代码实现、测试编写和文档整理；团队负责需求与范围决策、真实 QQ 群的授权、真实验收和最终提交。所有代码和验证结果以仓库内容及 [VERIFICATION.md](VERIFICATION.md) 为准。
