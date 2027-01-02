@@ -90,7 +90,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AutoInstall -Runtime
 
 只想先看将执行什么，加 `-DryRun`：不联网、不下载、不写文件。成功自动安装后会登记到 `%LOCALAPPDATA%\ai-match-agent\runtime-location.json`，之后的 `start.ps1` **会自动找到这个目录**，不需要手设环境变量；也可用 `start.ps1 -RuntimeDir 'D:\ai-match-agent-runtime'` 显式指定。`-RuntimeDir` 是本次 `setup.ps1 -AutoInstall` 的安装根目录，脚本只管理其中的 `node\`、`pnpm\`、`.npm-cache\`、`runtime.json`；不能是磁盘根目录，若同名目标不是本脚本管理的会拒绝覆盖。删除/移动该目录后无法启动时，重新运行 `setup.ps1 -AutoInstall` 或指定新目录即可；QQ 凭据、`counselor` profile、路由、台账在其它位置，不会随之删除。
 
-如果已确认已有兼容 Node 和 pnpm，也可以不加 `-AutoInstall`，只运行 `scripts\setup.ps1`。脚本会先预检，再通过官方 `npx @deepseek-ai/dsh@0.3.0-rc.4` 创建专属 `counselor` profile，安装官方 QQ 通道 `@tencent-connect/dsh-qqbot@0.5.6`、`@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件与 `deploy/counselor-preset`。重复运行幂等，不重建已有 profile、不重复下载；安装失败或缺少条件会明确报错并停止，不会假装成功。
+如果已确认已有兼容 Node 和 pnpm，也可以不加 `-AutoInstall`，只运行 `scripts\setup.ps1`。脚本会先预检，再通过官方 `npx @deepseek-ai/dsh@0.3.0-rc.4` 创建专属 `counselor` profile，安装官方 QQ 通道 `@tencent-connect/dsh-qqbot@0.5.6`、`@tencent-connect/qqbot-nodejs@1.1.0`、本项目插件与 `deploy/counselor-preset`。重复运行幂等，不重建已有 profile、不重复下载；安装失败或缺少条件会明确报错并停止，不会假装成功。**如果是在以前部署过的电脑上换目录后重新部署，或看到 `cannot resolve profile bundle` 报错，先看本节第 5 小节「重新部署失败（旧/损坏 profile）怎么办」**：新版脚本会先备份，再自动修复过期的本地目录链接并保留 QQ 绑定。
 
 #### 3. 启动（以后每次都用）
 
@@ -133,6 +133,68 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Port 3081 -ReviewPor
 3. 回到首页的绑定页面看进度：每成功一条，页面会出现「上级来源群 / 目标 · 本科生…」状态。程序立即校验并原子写入本机被 `.gitignore` 忽略的 `config/routes.local.json`，当前运行实例热切换到新文件，**不需要重启**；至少绑定一个来源群和一个目标群后显示路由已生效。来源群保持静默是设计预期，不要在来源群等机器人回复，绑定结果只在电脑页面显示。
 
 后台不调用模型解析或授权：绑定码必须正确且未过期，发送者必须是该 profile 的授权导员，群角色只能取上述固定类型，一群只能占一个角色；未授权、错码、过期或格式不对都被静默忽略，也不会进入模型。模型没有改路由的工具。已有合法路由文件中不相关的配置会保留，损坏的路由文件不会被覆盖。若不用向导，也可按下文手工配置 `routes.local.json`；两者使用同一文件，但不要同时编辑。
+
+#### 5. 重新部署失败（旧/损坏 profile）怎么办
+
+**先对照现象。** 在以前部署过 `counselor` 的电脑上移动、重命名、重新下载了仓库，再运行 `setup.ps1`，如果在「4/5 安装依赖」看到类似下面的报错（用户名、盘符和路径会不同）：
+
+```text
+Error: dsh: cannot resolve profile bundle "@counselor/notification-workflow" from the dsh installation or C:\Users\<用户名>\.dsh\profiles\counselor; run 'dsh plugin --profile counselor install' if its dependency is not installed
+```
+
+另一条本地 bundle `@counselor/agent-preset` 也可能报同类错误。这通常**不是 Node、pnpm、npm 镜像或网络问题，也不是 QQ 发送失败**。常见原因是：旧 `counselor` profile 的 `package.json` 中，本项目两个本地依赖的 `link:` 仍指向之前的仓库目录；当前源码换到了新位置，旧目录已不存在或不再是本项目。DSH 在安装其它包前会先校验已登记的 bundle，于是提前退出。这时还没有发生 QQ 发送，**不要因此删除 profile、清空 `data` 或重装 Node**。
+
+**第一步：直接重新运行新版部署脚本，不用手工删 profile。**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AutoInstall
+```
+
+- 如果只是本项目本地链接指向旧仓库、链接缺失/悬空、指向了别处，或 `dsh.profile.bundles` 漏登记了本项目组件，脚本会提示「检测到已有 profile 的本项目本地链接/登记需要修复」。它会**先备份**到 `%USERPROFILE%\.dsh\backups\ai-match-agent\counselor-<时间>`（若设置了 `DSH_HOME`，在该目录下），再把两个本地依赖重新指向**当前运行的这份仓库**，然后继续安装并打印「部署后自检通过」。
+- 如果只是上次安装到一半（例如刚初始化或只装了 QQ 通道），脚本会提示「上次安装未完成」并补齐缺少组件，不会重建 profile。
+- 如果 profile 完好，仍会提示「本地组件完好，复用」，不写新备份，直接幂等通过。
+- 自动修复只改 `package.json` 中本项目的两个本地 `link:`、缺失的 bundle 登记和 `node_modules\@counselor` 下的目录链接；**不改 `cordis.patch.yml`，不重建 profile，不复制 `desktop` 的凭据，也不会删除旧仓库目录**。原有 QQ 绑定配置和其他依赖/配置会保留；修复成功后照常运行 `start.ps1`。如果 QQ 官方侧仍要求重新授权，以 QQ 机器人设置页提示为准。
+
+**想自己确认是不是这个原因（只读，不会改文件）。** 在 PowerShell 中运行下面三行；它只显示依赖清单和链接，不会显示 QQ 密钥：
+
+```powershell
+$profileDir = Join-Path $env:USERPROFILE '.dsh\profiles\counselor'
+Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $profileDir 'package.json')
+Get-ChildItem -Force -LiteralPath (Join-Path $profileDir 'node_modules\@counselor') | Select-Object Name, LinkType, Target
+```
+
+若曾设置 `DSH_HOME`，把第一行换成该目录下的 `profiles\counselor`。正常情况下，`package.json` 中 `@counselor/notification-workflow` 和 `@counselor/agent-preset` 的 `link:` 都应指向你当前这份仓库（清单里用正斜杠 `/`）；第二条命令应显示两个 `Junction`，目标也都在当前仓库及其 `deploy\counselor-preset`。如果 `link:` 里是旧盘符/旧文件夹、目标列仍显示 `Global\...旧路径`，或第二条命令提示找不到目录/只列出一项/显示的是普通目录，就属于这里讨论的旧 profile 问题。**不要为“验证”去打印或上传 `cordis.patch.yml`、备份目录或 AppSecret。**
+
+**先判断这个 profile 有没有要保留的真实 QQ 绑定。** 只要曾在这个 `counselor` profile 里用手机 QQ 扫码绑定机器人、或收到过由它发出的导员确认卡/群发回执，就按「有真实绑定」处理；如果只是新电脑上首次部署、从未扫码且装到一半报错，才属于可以重新扫码的纯测试 profile。不确定时按「有真实绑定」处理，不要猜。只想看配置里有没有疑似绑定字段而不显示内容，可运行：
+
+```powershell
+$patch = Join-Path $profileDir 'cordis.patch.yml'
+if (Test-Path -LiteralPath $patch) {
+  '疑似已有 QQ 配置（只显示真假）：' + [bool](Select-String -LiteralPath $patch -Pattern 'appId|appSecret|c2cAllow' -Quiet)
+}
+```
+
+上一条只用于判断，结果不是唯一依据；曾实际扫码/收到确认消息才是更可靠的依据。
+
+**如果脚本明确提示「无法安全自动修复」并停止。** 这不再是单纯换目录：例如 `package.json` 已截断、不是合法 JSON、`dsh.profile.bundles` 结构不对，或者 `node_modules\@counselor` 下本项目包位置被普通文件夹/文件占据而不是可安全替换的目录链接。脚本会在能备份时把现场备份到上面的 `backups\ai-match-agent` 目录，**保留原 profile 不动**后报错退出；若连备份也失败，它会在修改前停止。请按下面分支处理，不要直接运行会跟随链接的递归删除命令。
+
+- **有真实 QQ 绑定，先保留原 profile 和备份。** 不要删除、改名后重建，也不要重新扫码覆盖；先关掉正在使用该 profile 的 DSH/终端，确认当前用户对 profile 目录有读写权限，再重跑同一条 `setup.ps1`。若仍被判定为损坏，保留终端完整报错和备份目录，交给维护者按报错修复 `package.json`/目录权限即可，`cordis.patch.yml` 与绑定无需重配。确实无法修复且允许重新扫码时，才按下面「纯测试/可重新扫码」的改名方式处理；旧目录仍原样保留。
+- **纯测试 profile，或确认可以重新扫码。** 关闭正在使用 `counselor` 的 DSH/终端，把旧 profile **改名保留**（不要删除，也不要沿用 `desktop`），然后重新部署：
+
+  ```powershell
+  $bareProfiles = Join-Path $env:USERPROFILE '.dsh\profiles'
+  $oldProfile = Join-Path $bareProfiles 'counselor'
+  $keepName = 'counselor.broken-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+  if (Test-Path -LiteralPath $oldProfile) {
+    if (Test-Path -LiteralPath (Join-Path $bareProfiles $keepName)) { throw '保留名已存在，请换一个目录名后重试。' }
+    Rename-Item -LiteralPath $oldProfile -NewName $keepName
+    Write-Host "旧 profile 已原样保留为 $keepName"
+  }
+  ```
+
+  若设置过 `DSH_HOME`，上面第一行应改为该目录下的 `profiles`。再运行 `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AutoInstall`。新生成的 `counselor` 是全新 profile，**必须按第 3 步重新扫码绑定**；旧配置仍在改名目录及自动备份里，不是已经恢复绑定。若新路径仍无法部署，可把**完整仓库**解压或 clone 到简单的本地路径（例如 `C:\ai-match-agent`）后重试，不要只搬 `scripts` 文件夹。
+
+备份目录与旧 profile 都可能含 QQ AppSecret、OpenID 等本机敏感信息：只留在本机、不要提交 Git、发群或交给他人；确认部署正常后可按自己的隐私要求保留或删除备份。自动备份用于留证和回退，不是可直接启动的新 profile。
 
 ### 3.1 环境
 
@@ -188,7 +250,8 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 
 - `demo.mjs` 只写 `data/demo/`，模型是明确标注的 replay 回放，发送是 mock；不连接 QQ、不调用真实模型。
 - `eval-routing`：20/20 是预给定抽取字段上的确定性路由结果，不含模型识别准确率。
-- JavaScript 自动测试当前 **69 项：68 通过 + 1 个需本机 routes.local 的真实路由项跳过**；含绑定指令/多来源/安全拒绝/守卫集成/绑定网页 6 项新回归。`plugin.test.mjs` 同时断言守卫注册带 `global:true` 与 `prepend:true`。PowerShell 可能拦截 `npm.ps1/.ps1`，脚本调用请用 `.cmd` 或 Bypass；`package.json` 提供等价脚本 `test`、`test:runtime`、`demo`、`eval:routing`、`review`。`npm run test:runtime`（或直接 `powershell -ExecutionPolicy Bypass -File tests/runtime.ps1`）运行便携运行时离线回归（版本/路径/描述文件/拒绝覆盖），不联网下载。
+- JavaScript 自动测试当前 **69 项：68 通过 + 1 个需本机 routes.local 的真实路由项跳过**；含绑定指令/多来源/安全拒绝/守卫集成/绑定网页 6 项新回归。`plugin.test.mjs` 同时断言守卫注册带 `global:true` 与 `prepend:true`。PowerShell 可能拦截 `npm.ps1/.ps1`，脚本调用请用 `.cmd` 或 Bypass；`package.json` 提供等价脚本 `test`、`test:runtime`、`test:profile`、`demo`、`eval:routing`、`review`。`npm run test:runtime`（或直接 `powershell -ExecutionPolicy Bypass -File tests/runtime.ps1`）运行便携运行时离线回归（版本/路径/描述文件/拒绝覆盖），不联网下载。
+- `npm run test:profile`（或 `powershell -ExecutionPolicy Bypass -File tests/profile.ps1`）运行**旧/损坏 counselor profile 的部署修复离线回归**（116 条断言）：首次无 profile；完好重跑幂等且无备份；旧仓库 path/悬空/错误/缺失 junction；仅 manifest 过期；漏登记 bundle；安装到一半续装；截断 JSON、错误结构、普通目录拒绝覆盖；仓库路径含空格和中文；自动备份含旧配置且保留 `cordis.patch.yml` 与其它绑定状态；修复后本地组件可解析、`setup.ps1` 后置自检通过。只用系统临时目录和确定性假 DSH CLI，不联网、不调用真实 QQ、不读取或修改本机真实 `counselor`/`desktop` profile。真实 DSH `0.3.0-rc.4` 的隔离实跑证据见[验证记录第 18 节](docs/VERIFICATION.md)。
 - 修改已安装插件文件后，用本机 DSH 的插件管理 `set_plugin(target="include:counselor-notification-workflow", enabled=true)` 重新组装/重载；不要修改 app.asar。
 
 ## 4. 配置模板
@@ -255,6 +318,7 @@ node --test --test-isolation=none --test-reporter=spec tests/*.test.mjs
 - [验证记录](docs/VERIFICATION.md)：测试口径与结果、真实 QQ 基线、v0.2.0 更新、v0.2.1 真实事故与复测通过、v0.3.0 定向发送自动测试与 v0.3.1 真实验收、v0.3.2 三目标实发、v0.3.3 修复与真实复测（最新看第 12 节）。
 - [第三方依赖与许可](THIRD_PARTY_NOTICES.md)、[版本规则](VERSIONING.md)、[变更记录](CHANGELOG.md)。
 - 核心：`index.js`、`src/notice-gate.mjs`（新入口守卫）、`src/workflow.mjs`（状态机）、`src/dsh-tools.mjs`、`src/adapter-qq.mjs`、`src/adapter-mock.mjs`、`src/model-dsh.mjs`、`src/model-replay.mjs`、`src/routes.mjs`、`src/routing-eval.mjs`、`src/schema.mjs`、`src/prompts.mjs`、`src/qq-origin.mjs`、`src/qq-credentials.mjs`、`src/qq-approval.mjs`、`src/db.mjs`、`src/review-server.mjs`、`src/review-ui.mjs`。
+- 部署：`scripts/setup.ps1`（主流程）、`scripts/profile.ps1`（已有 profile 的只读检查、备份与本地链接修复）、`scripts/runtime.ps1`（便携运行时）、`scripts/start.ps1`；对应的离线回归为 `tests/runtime.ps1`、`tests/profile.ps1`、`tests/fake-dsh-cli.cjs`。
 - `config/`、`samples/`：可编辑路由模板、虚构通知样例、回放 fixture、20 条路由评测样例、配置示例。
 - `tests/`、`scripts/`：自动化测试、离线演示、路由评测、独立确认服务。
 - `D:\dsh\HANDOFF.md`（仓库外本机交接）与 `D:\dsh\designs\counselor-workflow-agent-2026-12-16.md`（设计回填）不进公开仓库。

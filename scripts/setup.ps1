@@ -17,7 +17,9 @@
     - 修改 DSH 安装目录或 app.asar、修改官方插件代码；
     - 读取/上传真实学生资料，或把密钥写入仓库。
 
-  重复运行是幂等的：已存在的 profile 不会被重建，已安装的依赖不会被重复安装。
+  重复运行是幂等的：已存在且完好的 profile 不会被重建，已安装的依赖不会被重复安装。
+  旧 profile 若仅本项目本地依赖的目录链接缺失或仍指向旧仓库，会先备份，
+  再修复为当前仓库并保留原有 QQ 绑定与配置。
 
 .PARAMETER Profile
   专属 profile 名（默认 counselor）。
@@ -66,6 +68,7 @@ $ErrorActionPreference = 'Stop'
 # ---- 仓库根目录（本脚本位于 <repo>\scripts 下）----
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'runtime.ps1')
+. (Join-Path $PSScriptRoot 'profile.ps1')
 
 if ($RuntimeDir -and -not $AutoInstall) { throw '-RuntimeDir 仅用于 -AutoInstall 时指定便携 Node/pnpm 的安装根目录；已有目录请在 start.ps1 中使用 -RuntimeDir。' }
 $RuntimeRoot = Resolve-AiMatchRuntimeDir -RuntimeDir $RuntimeDir
@@ -229,8 +232,40 @@ $DshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFIL
 $ProfileDir = Join-Path $DshHome "profiles\$Profile"
 
 Write-Step "3/5 准备专属 profile '$Profile'（目录：$ProfileDir）"
-if (Test-Path (Join-Path $ProfileDir 'package.json')) {
-  Write-Ok "profile 已存在，跳过重建（保留现有配置与 QQ 绑定）"
+$ProfileManifestPath = Join-Path $ProfileDir 'package.json'
+$profileManifestEntryExists = [IO.Directory]::Exists($ProfileManifestPath) -or [IO.File]::Exists($ProfileManifestPath)
+if ($profileManifestEntryExists) {
+  $profileInspection = Get-AiMatchProfileInspection -ProfileDir $ProfileDir -RepoRoot $RepoRoot
+  if ($profileInspection.Status -eq 'Healthy') {
+    Write-Ok "profile 已存在且本地组件完好，复用（保留现有配置与 QQ 绑定）"
+  } elseif ($profileInspection.Status -eq 'Incomplete') {
+    Write-Info "profile 已存在，但上次安装未完成；将保留现有配置并补齐缺少的组件（不重建 profile）："
+    foreach ($reason in $profileInspection.IncompleteReasons) { Write-Info "  - $reason" }
+  } elseif ($profileInspection.Status -eq 'Repair') {
+    Write-Info "检测到已有 profile 的本项目本地链接/登记需要修复；不会重建 profile，不会改动 QQ 绑定："
+    foreach ($reason in $profileInspection.RepairReasons) { Write-Info "  - $reason" }
+    if ($DryRun) {
+      Write-Host "  [dry-run] 将先备份到 $DshHome\backups\ai-match-agent\ 下，再把本地 link 修复为当前仓库 $($profileInspection.RepoRoot)。"
+    } else {
+      $repairResult = Repair-AiMatchProfile -Inspection $profileInspection -DshHome $DshHome -Profile $Profile
+      Write-Ok "修复前已备份原 profile 配置到：$($repairResult.BackupDir)"
+      Write-Ok "已修复本地依赖链接为当前仓库，并保留 cordis.patch.yml / QQ 绑定与其他配置"
+    }
+  } else {
+    Write-Host "    [无法自动修复] 已有 profile '$Profile' 的 package.json 或本地链接状态无法安全判断：" -ForegroundColor Red
+    foreach ($reason in $profileInspection.Errors) { Write-Info "  - $reason" }
+    if ($DryRun) {
+      throw "profile '$Profile' 无法安全自动修复；-DryRun 未备份、未修改任何文件。请先阅读 README.md 第 3.0 节「重新部署失败（旧/损坏 profile）」。"
+    }
+    $backupSummary = ''
+    try {
+      $brokenBackupDir = Backup-AiMatchProfile -ProfileDir $ProfileDir -DshHome $DshHome -Profile $Profile
+      $backupSummary = "原 profile 未修改；已备份现场到：$brokenBackupDir"
+    } catch {
+      $backupSummary = "原 profile 未修改；自动备份失败：$($_.Exception.Message)"
+    }
+    throw "profile '$Profile' 无法安全自动修复。$backupSummary 请先不要删除或重建它；按 README.md 第 3.0 节「重新部署失败（旧/损坏 profile）」判断是否有真实 QQ 绑定，再选择恢复方式。"
+  }
 } else {
   Write-Info "从官方 web 模板创建 profile（只初始化、不启动）……"
   Invoke-Dsh -DshArgs @('--dump-config', '--profile', $Profile, '--from-default-profile', 'web') -Silent
@@ -259,6 +294,15 @@ $RepoPathFwd = $RepoRoot.Replace('\', '/')
 $PresetPathFwd = (Join-Path $RepoRoot 'deploy\counselor-preset').Replace('\', '/')
 Add-ProfilePackage -Label '本项目插件（本地目录，link 安装）' -Spec $RepoPathFwd
 Add-ProfilePackage -Label '专属 Agent preset（本地目录，link 安装）' -Spec $PresetPathFwd
+
+if (-not $DryRun) {
+  $deploymentCheck = Get-AiMatchProfileInspection -ProfileDir $ProfileDir -RepoRoot $RepoRoot
+  if ($deploymentCheck.Status -ne 'Healthy') {
+    $remaining = (@($deploymentCheck.Errors) + @($deploymentCheck.RepairReasons) + @($deploymentCheck.IncompleteReasons)) -join '；'
+    throw "部署后自检未通过（profile '$Profile'）：$remaining"
+  }
+  Write-Ok "部署后自检通过：项目插件与专属 preset 均可从当前仓库解析"
+}
 
 # ================= 5. 完成与手动步骤 =================
 Write-Step "5/5 部署准备完成"

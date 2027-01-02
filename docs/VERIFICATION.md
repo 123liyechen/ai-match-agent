@@ -327,3 +327,41 @@ node scripts/eval-routing.mjs
 - 写入前读取并 `normalizeRoutes` 校验现有本地文件；相同内容/角色重复命令返回 `already_bound`。新文件不存在则从空规则开始，不混入 mock 群；写入采用同目录临时文件 + fsync + rename，再回读校验。成功后仅把运行中 `WorkflowService.routesFile` 指向本地文件以热生效；模型工具、通知守卫和首页读取同一 service。
 - 网页生成码/取消接口需要 HttpOnly SameSite=Strict 的 `/bind` 会话 cookie + 页面内 CSRF token；限制 Host 为回环地址，Origin 存在时必须同源；状态接口不回传 openid/绑定码哈希。向导仅显示已绑定的来源/目标名称、受众与 `routesReady`；不提供删除/重新分类已有群（重新分类需人工维护本地文件，后续按需增加）。
 - 已知边界：未实现绑定页的图形浏览器点击自动化（当前测试为真实 HTTP + HTML/JS 语法/API 流程）；真实 QQ 账号 openid 是否与群消息 senderId 一致、以及官方插件 mention 剥离后的实际信封，已有此前真实消息抓取和解析器支持，但本轮未让真实导员在新版向导中完成绑定发送验收。普通通知建议在至少一个来源+一个目标都绑定后发送。
+
+## 18. 旧/损坏 `counselor` profile 的安全修复与部署故障排查（2027-01-02）
+
+本节只改部署/恢复路径：新增 `scripts/profile.ps1`、`tests/profile.ps1`、`tests/fake-dsh-cli.cjs`，加固 `scripts/setup.ps1`，并在 README 第 3.0 节第 5 小节补充面向评委的排查步骤。未改通知守卫、模型调用、确认/发送状态机、真实路由、SQLite 台账或真实 QQ 渠道配置。
+
+### 18.1 根因与隔离实跑环境
+
+- 交接记录的另一台 Windows 测试机真实报错为 `dsh: cannot resolve profile bundle "@counselor/notification-workflow" ...`；其旧 `counselor\package.json` 的 `@counselor/*` `link:` 指向旧仓库。原 `setup.ps1` 仅凭 `package.json` 存在就跳过 profile 检查，导致旧链接留到第 4 步才被 DSH 校验发现。
+- 本机复现/验收环境：Windows PowerShell `5.1.26100.10248`、托管 Node `v24.24.0`、pnpm `12.4.2`、官方 npm 缓存包 `@deepseek-ai/dsh@0.3.0-rc.4`。为隔离并避免工具沙箱对真实 npm 缓存/外部进程启动的 EPERM，实跑使用临时 `npx.cmd` 包装器把同一官方 DSH `lib/bin.js` 交给托管 Node；不修改项目脚本的安装逻辑。
+- 所有真实 DSH 实跑只使用临时 `DSH_HOME`、临时 `LOCALAPPDATA` 与临时 npm 缓存；没有读取、修改、复制、删除或重命名本机真实 `desktop` / `counselor` profile，也没有启动真实确认台、绑定真实 QQ、调用模型或发送消息。测试“绑定保留”只在临时 profile 写入明确标注 `LOCAL-ONLY-FAKE-BINDING` 的注释和标记文件，不是实际 QQ 凭据。
+- 本地证据日志保存在仓库外 `D:\dsh\ai-match-agent-profile-repair-evidence-20270102`；未复制任何真实凭据。
+
+### 18.2 隔离复现与修复前后（真实 DSH CLI）
+
+1. 在全新临时 `DSH_HOME` 用原版 `setup.ps1` 完成首次部署（退出码 0），得到真实 DSH profile：两个 `@counselor/*` 依赖为当前仓库 `link:D:/...`，`node_modules\@counselor` 为两个可解析 Junction。
+2. 仅在该临时 profile 中把两个 manifest 依赖改为不存在的旧中文/旧盘路径，移除/改坏两个 Junction（一项目标不存在、一项失效）。原版 `setup.ps1` 重跑仍打印“profile 已存在，跳过重建”，随后在第 4 步以退出码 1 失败。该环境的 pnpm `12.4.2` 在缺失目录链接上先触发了递归栈溢出，没有复现另一台测试机的完整错误文本；把临时 manifest 只改回当前路径、保留缺失链接后直接运行真实 DSH `plugin --profile counselor install`，得到与交接一致的 `cannot resolve profile bundle "@counselor/notification-workflow"` 诊断。两条观察都确认故障发生在部署/依赖解析阶段，不涉及 QQ 发送。
+3. 对照实验：只把临时 manifest 的两个 `link:` 与两个 Junction 修回当前仓库，再运行**原版** `setup.ps1`，退出码恢复 0，DSH 正常核对四个组件。证明是本地依赖链接导致，而非 Node/pnpm 版本或网络。
+4. **最终代码自动修复实跑**：把临时 profile 再次改成旧路径（项目插件指向另一个仍存在的旧目录、preset 为悬空 Junction），运行最终 `setup.ps1`：退出码 0；第 3 步列出旧路径/错误目标 → 先备份到临时 `backups\ai-match-agent\counselor-<时间>` → 修复两个 Junction → 第 4 步真实 DSH 重装/核对 → 打印「部署后自检通过」。备份内 `package.json` 与修复前哈希相同、`cordis.patch.yml` 与假绑定标记均存在；修复后 `cordis.patch.yml` 与标记文件哈希/内容未变，`node_modules`、`.plugin-manager` 不在备份内，两个链接均解析 `package.json`。证据：`real-dsh-05-new-setup-auto-repair.log`。
+5. **缺 bundle 登记实跑**：在真实 DSH 的已安装临时 profile 中只删掉 `dsh.profile.bundles` 里的 `@counselor/notification-workflow`（依赖和 Junction 仍完好）。最终脚本把它识别为可修复登记缺失，先备份再插回 `@tencent-connect/dsh-qqbot` 之后、`@counselor/agent-preset` 之前，退出码 0、顺序恢复、补丁文件哈希不变。证据：`real-dsh-07-final-code-missing-bundle-repair.log`。该场景曾暴露“只有本地 bundle 缺失、没有链接问题时会被误判为续装”的缺陷，已改为依赖已存在即进入安全补登记，并由自动回归覆盖。
+6. **路径含空格与中文实跑**：把最终脚本、preset 与插件 manifests 复制到 `...\仓库 路径 with spaces\ai-match-agent`，使用全新临时 profile 运行真实 DSH：首次部署退出码 0，manifest 的 `link:` 正确保存中文/空格当前路径，两个 Junction 解析通过（`real-dsh-08-chinese-space-path-fresh-setup.log`）。再将其临时 profile 改为旧 manifest + 错误/悬空 Junction，最终脚本自动备份并修复、DSH 安装与后置自检退出码 0；修复后路径仍为含空格/中文的当前仓库，旧 manifest 能在备份中找到，补丁哈希未变（`real-dsh-09-chinese-space-auto-repair.log`）。
+7. **最终代码健康重跑**：修复后的临时 profile 再运行 `setup.ps1`，退出码 0，输出「本地组件完好，复用」和「部署后自检通过」，不新增备份（`real-dsh-06-final-code-healthy-rerun.log`）。首次基线日志为 `real-dsh-01-fresh-baseline.log`，手工修复对照为 `real-dsh-03-manual-repair-then-original-setup.log`。
+
+### 18.3 自动回归（离线）
+
+- `npm.cmd run test:profile`（等价于 `powershell -NoProfile -ExecutionPolicy Bypass -File tests/profile.ps1`）：**116 条断言全部通过，退出码 0**。测试只写系统临时目录并在结束时沿目录枚举清理，不跟随 Junction；不联网，不读真实 profile。
+  - 纯 helper 场景：完好 profile 只读无备份；旧路径 + 错误/悬空 Junction 修复与备份；仅 manifest 过期且不动已正确 Junction；仅 Junction 错误/缺失；仅漏登记本地 bundle（含相对顺序恢复）；仅有模板的未完成 profile 判为续装且修复器拒绝；截断 JSON；`dependencies` 形状错误；`@counselor` 位置为普通目录时拒绝删除。所有链接夹具仓库路径含空格和中文。
+  - 备份/保留断言：备份在 `backups\ai-match-agent\<profile>-<时间>`，含原始 manifest 字节、`cordis.patch.yml`、额外根状态文件；不含 `node_modules` 与 `.plugin-manager`。修复不改补丁字节/标记内容，保留无关依赖、bundle 顺序、布尔/中文字段；截断 JSON 仅备份不改原件。
+  - 真实 `setup.ps1` 子进程（从含空格/中文的复制仓库运行；PATH 首位为只模拟 profile 初始化、等价 `plugin add`/Junction 与 bundle 校验的离线假 DSH CLI）：首次无 profile 装齐四组件；健康重跑幂等无备份且 manifest/补丁哈希不变；旧路径+错误/悬空 Junction 自动备份/修复后继续装并自检；模板/上次中断的 profile 输出「上次安装未完成」并续装成功；截断 JSON 时非零退出、原文件与补丁不变、生成字节一致的备份、不调用任何 `plugin` 命令、错误指向 README。假 CLI 永不下载、不调用真实 DSH/QQ/模型。
+- `npm.cmd run test:runtime`：**通过，退出码 0**（原有便携运行时离线回归无回归）。
+- `npm.cmd run test`：**69 项 / 68 通过 / 1 跳过（隔离环境无真实 routes.local）/ 0 失败**，退出码 0；未改 JavaScript 运行时，结果与交接基线一致。
+- PowerShell 5.1 语法解析：`scripts/setup.ps1`、`scripts/profile.ps1`、`tests/profile.ps1` 均 0 错误；UTF-8 BOM 保留，确保 Windows PowerShell 5.1 正确解析中文字符串。`node scripts/demo.mjs` 离线回放 + mock 演示退出码 0，未连接真实 QQ/真实模型。
+
+### 18.4 边界与未验证项
+
+- 未做真实 QQ 下发/扫码验收；本次“保留真实绑定”是指不重建 profile、不写 `cordis.patch.yml`、原样复制到备份，并用临时假绑定内容做哈希/内容验证。真实 `desktop`/真实 `counselor` 凭据未用于测试，换机后的实际 QQ 平台重新授权状态仍以官方设置页为准。
+- 已验证的目录链接形态为本机 pnpm/Windows 产生的 Junction（含悬空 Junction）及 PowerShell `New-Item -ItemType Junction`；代码也识别目录 Symlink，但未单独在需要管理员/开发者模式的真实目录 Symlink 上实跑。
+- 对无法解析的 manifest、错误结构、普通目录占用、非 `link:` 声明选择拒绝自动修改并留证，不会尝试任意 YAML/JSON 数据恢复；未注入磁盘满、权限拒绝、杀进程等修复中途故障。修复函数在 manifest 写入后失败会尝试从备份恢复 manifest；所有自动修复在任何改动前先完整备份。
+- 未测试其他 Windows/PowerShell 版本、ARM64 或真实 QQ 群；JS 的 1 项跳过继续如实保留，不算通过。真实 DSH 实跑仅验证部署/修复解析与组件安装，不宣称完整聊天或发送链路在本轮重新验收。

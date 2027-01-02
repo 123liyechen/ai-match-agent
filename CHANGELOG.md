@@ -2,6 +2,15 @@
 
 本项目从 `v0.1.0` 开始按 [VERSIONING.md](VERSIONING.md) 的 `vx.x.x` 规则记录。
 
+## 未发布修复 — 旧/损坏 `counselor` profile 导致重新部署失败（2027-01-02）
+
+- 问题与复现：在本机隔离 `DSH_HOME` 创建真实 DSH `0.3.0-rc.4` profile 后，把两条 `@counselor/*` 依赖改回旧仓库路径并移除/指向失效目录，原版 `setup.ps1` 只按 `package.json` 是否存在判定“已存在，跳过重建”，随后在 4/5 失败；这与此前另一台 Windows 测试机报告一致。根因是旧 profile 的本地 `link:` 仍指向旧仓库，而部署脚本复用前未校验。
+- 新增 `scripts/profile.ps1`：`setup.ps1` 在复用已有 profile 前检查 manifest 结构、两个本地依赖声明、`node_modules\@counselor\*` junction/symlink 的真实目标及 bundle 登记，区分完好复用、仅本地链接/登记需要修复、上次安装未完成、无法安全判断四类；仓库路径支持空格与中文，link 目标必须等于当前运行仓库。
+- 安全自动修复：仅对本项目拥有且可确定的本地链接/manifest/bundles 做修复。先备份 profile 的普通配置/状态（含 `cordis.patch.yml` 与其他根目录绑定文件，不含 `node_modules`、`.plugin-manager` 日志）到 `%DSH_HOME%\backups\ai-match-agent\<profile>-<时间>`；随后更新当前仓库的 `link:`、按原相对顺序补齐缺失 bundle、替换失效/悬空/错误的目录链接。不重建 profile、不修改 `cordis.patch.yml`、不删除旧仓库、不读取或复制 `desktop` 凭据。截断 JSON、结构异常或占位普通目录会先备份再停止并给出 README 指引，不覆盖原文件。
+- 续装与自检：模板/上次中断的 profile 识别为未安装完成并继续补齐；4 个安装步骤结束后再运行只读自检，两个本地 bundle 均可从当前仓库解析才算部署通过。
+- README 第 3.0 节新增第 5 小节「重新部署失败（旧/损坏 profile）怎么办」：给出真实 `cannot resolve profile bundle` 报错的含义、只读确认命令、是否有真实绑定的判断、自动修复后的预期输出、损坏时保留绑定与纯测试改名重装的决策路径，并提示备份可能含本机敏感配置。节 3.5 同步测试命令。
+- 新增 `tests/profile.ps1`（`npm run test:profile`）与确定性离线假 DSH CLI `tests/fake-dsh-cli.cjs`：116 条断言覆盖完好幂等、旧路径/错误/悬空/缺失 junction、仅 manifest 过期、缺 bundle、安装一半、截断/结构损坏/普通目录拒绝覆盖、含空格中文的仓库路径、备份不含 node_modules、绑定/配置原样保留、真实 `setup.ps1` 修复后继续安装与后置自检。另有真实 DSH 隔离实跑记录见 [验证记录第 18 节](docs/VERIFICATION.md)，不涉及真实 QQ 绑定验收。
+
 ## 未发布功能 — 群聊绑定码自动配置路由（2026-12-30，尚未打 tag）
 
 - 新模块 `src/route-binding.mjs`：电脑端生成 10 分钟有效的高熵绑定码，只存内存；同一个码可连续绑定多个群。授权导员在对应 QQ 群 @新机器人 发送 `绑定路由 <码> 来源 <名称>` 或 `绑定路由 <码> 目标 本科生|研究生|班长 <名称>`，由确定性解析/校验写入 `config/routes.local.json`；不调用模型。
